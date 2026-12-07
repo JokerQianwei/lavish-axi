@@ -781,6 +781,8 @@ export function createArtifactSdk(
       rejectUnsupportedBatch,
       handleResult,
       collectReady,
+      hasItems: () => items.length > 0,
+      hasAcceptedImages: () => items.some((item) => item.file),
       hasReady,
       hasPending,
       hasErrors,
@@ -2250,12 +2252,14 @@ export function createArtifactSdk(
     };
   }
 
+  function reportReviewState() {
+    reviewStateTimer = 0;
+    postArtifactMessage("lavish:reviewState", { state: collectReviewState() });
+  }
+
   function scheduleReviewStateReport() {
     if (reviewStateTimer) window.clearTimeout(reviewStateTimer);
-    reviewStateTimer = window.setTimeout(() => {
-      reviewStateTimer = 0;
-      postArtifactMessage("lavish:reviewState", { state: collectReviewState() });
-    }, 120);
+    reviewStateTimer = window.setTimeout(reportReviewState, 120);
   }
 
   function restoreReviewState(state) {
@@ -2556,8 +2560,7 @@ export function createArtifactSdk(
         if (queued && sendNow) sendQueuedPrompts();
       } else if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
         // Close only when there is nothing to lose; excludes isComposing since mid-IME text isn't in textarea.value yet.
-        if (textarea.value.trim() || attachments.hasPending() || attachments.hasErrors() || attachments.hasReady())
-          return;
+        if (textarea.value.trim() || attachments.hasItems()) return;
         event.preventDefault();
         closeCard();
       }
@@ -2612,6 +2615,19 @@ export function createArtifactSdk(
     // without the source check the artifact could post to itself and drive the SDK.
     if (event.source !== parent) return;
     const msg = event.data || {};
+    if (msg.type === "lavish:drain") {
+      // Flush any debounced draft/question state before the ack so the chrome persists it prior to navigation.
+      if (reviewStateTimer) {
+        window.clearTimeout(reviewStateTimer);
+        reportReviewState();
+      }
+      postArtifactMessage("lavish:drained", {
+        request_id: msg.request_id,
+        // Only accepted images (not rejected non-images) warrant asking the user to re-add them after reload.
+        unqueued_images: Boolean(activeAttachments?.hasAcceptedImages()),
+      });
+      return;
+    }
     if (msg.type === "lavish:setAnnotationMode") setAnnotationMode(msg.enabled);
     if (msg.type === "lavish:setTheme" && (msg.theme === "light" || msg.theme === "dark")) {
       chromeTheme = msg.theme;

@@ -690,6 +690,52 @@ test("a requested layout diagnostic publishes even when the result is unchanged"
   assert.deepEqual(diagnostics[1].findings, diagnostics[0].findings);
 });
 
+test("the served SDK acknowledges a reload on the same channel after the queued action", () => {
+  const sdk = bootSdk();
+  sdk.api.queuePrompt("decision");
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload-17" });
+  const [note, ack] = sdk.posted.slice(-2);
+  assert.equal(note.prompt.prompt, "decision");
+  assert.equal(ack.type, "lavish:drained");
+  assert.equal(ack.request_id, "reload-17");
+  assert.equal(ack.artifact_load_token, "load-token");
+});
+
+test("SDK drains the latest draft and reports an image still being read", async () => {
+  const sdk = bootSdk();
+  sdk.click(appendTo(sdk.body, cell("p", "Just prose")));
+  const card = sdk.card();
+  const input = card.querySelector(".lavish-attach-input");
+  input.files = [{ name: "shot.png", type: "image/png", size: 10, arrayBuffer: () => new Promise(() => {}) }];
+  input.listeners.find((entry) => entry.type === "change").handler();
+  const textarea = card.querySelector("textarea");
+  textarea.value = "final edit";
+  textarea.listeners.find((entry) => entry.type === "input").handler();
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload" });
+  const [state, ack] = sdk.posted.slice(-2);
+  assert.equal(state.state.card.text, "final edit");
+  assert.equal(ack.type, "lavish:drained");
+  assert.equal(ack.unqueued_images, true);
+  await sdk.runAllTimers();
+  assert.equal(sdk.posted.filter((msg) => msg.type === "lavish:reviewState").length, 1);
+});
+
+test("SDK drains a rejected PDF without asking for an image repaste", () => {
+  const sdk = bootSdk();
+  sdk.click(appendTo(sdk.body, cell("p", "Just prose")));
+  const card = sdk.card();
+  card.listeners
+    .find((entry) => entry.type === "drop")
+    .handler({
+      preventDefault() {},
+      dataTransfer: { files: [{ name: "notes.pdf", type: "application/pdf" }] },
+    });
+  pressEscape(card.querySelector("textarea"));
+  assert.equal(sdk.card(), card);
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload" });
+  assert.equal(sdk.posted.at(-1).unqueued_images, false);
+});
+
 test("the served SDK echoes the snapshot request id", () => {
   const sdk = bootSdk();
 

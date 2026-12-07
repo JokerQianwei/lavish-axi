@@ -88,6 +88,7 @@ async function createChromeHarness({
   localStorageThrows = false,
   beginLoadResponses = [],
   handoffResponses = [],
+  autoDrain = true,
   storedQueue = null,
   // Opt-in frozen clock. `reloadChromeAfterServerRestart` waits on wall-clock deadlines, so a
   // test that needs one to expire has to own `Date.now()` rather than sleep through it.
@@ -373,6 +374,12 @@ async function createChromeHarness({
   frame.contentWindow = {
     postMessage(message) {
       postedToFrame.push(message);
+      if (autoDrain && message.type === "lavish:drain") {
+        const data = { type: "lavish:drained", request_id: message.request_id, artifact_load_token: frameLoadToken() };
+        queueMicrotask(() => {
+          for (const handle of windowListeners.get("message") || []) handle({ source: frame.contentWindow, data });
+        });
+      }
     },
   };
   // The served chrome nests these inside the composer, and drag handling reads
@@ -1973,6 +1980,34 @@ test("chrome client surfaces a superseded reviewer without re-handshaking", asyn
   assert.equal(chrome.element("handoffBanner").hidden, false);
   chrome.element("handoffTakeover").click();
   assert.equal(chrome.reloadCount(), 1);
+});
+
+test("refreshing the reviewer handoff cannot transfer queue authority away from the visible document", async () => {
+  const beginLoadResponses = [];
+  const handoffResponses = [];
+  const chrome = await createChromeHarness({
+    artifactSrc: "/artifact/abc/index.html",
+    beginLoadResponses,
+    handoffResponses,
+  });
+  const current = chrome.artifactLoadToken();
+  beginLoadResponses.push(
+    { ok: false, json: async () => ({ status: "no-handoff" }) },
+    { ok: false, json: async () => ({ status: "out-of-order" }) },
+  );
+  handoffResponses.push({
+    ok: true,
+    json: async () => ({ chrome_load_token: "fresh-reviewer", artifact_revision: 999, artifact_load_token: "other" }),
+  });
+  chrome.eventSource().listeners.get("reload")();
+  await flushPromises();
+  for (const token of ["other", current]) {
+    chrome.sendFrameMessage({ type: "lavish:queuePrompt", artifact_load_token: token, prompt: { prompt: token } });
+  }
+  assert.deepEqual(
+    chrome.queued().map((item) => item.prompt),
+    [current],
+  );
 });
 
 test("stale re-handshake responses cannot overwrite a newer load", async () => {
@@ -5576,6 +5611,78 @@ test("a draft never leaks from one artifact into another", async () => {
     other.postedToFrame.filter((message) => message.type === "lavish:restoreReviewState"),
     [],
   );
+});
+
+test("hot reload drains a click from the outgoing SDK without admitting stale prompts into the new load", async () => {
+  const chrome = await createChromeHarness({ artifactSrc: "/artifact/abc/index.html", autoDrain: false });
+  const token = chrome.artifactLoadToken();
+  const queue = (artifact_load_token, prompt) =>
+    chrome.sendFrameMessage({ type: "lavish:queuePrompt", artifact_load_token, prompt: { prompt } });
+  chrome.eventSource().listeners.get("reload")();
+  await flushPromises();
+  queue(token, "clicked before navigation");
+  assert.deepEqual(
+    chrome.queued().map((item) => item.prompt),
+    ["clicked before navigation"],
+  );
+  const request = chrome.postedToFrame.find((msg) => msg.type === "lavish:drain");
+  assert.ok(request);
+  chrome.sendFrameMessage({ type: "lavish:drained", request_id: request.request_id, artifact_load_token: "foreign" });
+  chrome.sendFrameMessage({ type: "lavish:drained", request_id: "earlier", artifact_load_token: token });
+  await flushPromises();
+  assert.equal(chrome.artifactLoadToken(), token);
+  chrome.sendFrameMessage({
+    type: "lavish:drained",
+    request_id: request.request_id,
+    artifact_load_token: token,
+    unqueued_images: true,
+  });
+  assert.match(chrome.element("sendHint").textContent, /images.*add them again/i);
+  await flushPromises();
+  const next = chrome.artifactLoadToken();
+  assert.notEqual(next, token);
+  queue(token, "stale");
+  assert.equal(chrome.element("sendHint").hidden, false);
+  assert.match(chrome.element("sendHint").textContent, /try it again/i);
+  queue("", "missing token");
+  queue(next, "current");
+  assert.deepEqual(
+    chrome.queued().map((item) => item.prompt),
+    ["clicked before navigation", "current"],
+  );
+});
+
+test("an outgoing frame that never acknowledges cannot prevent the next SDK from accepting input", async () => {
+  const chrome = await createChromeHarness({
+    artifactSrc: "/artifact/abc/index.html",
+    autoDrain: false,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith("/prompts")) return new Promise(() => {});
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  const previous = chrome.artifactLoadToken();
+  chrome.eventSource().listeners.get("reload")();
+  await flushPromises();
+  chrome.runTimers(500);
+  await flushPromises();
+  const current = chrome.artifactLoadToken();
+  assert.notEqual(current, previous);
+  assert.equal(chrome.element("sendHint").hidden, false);
+  assert.match(chrome.element("sendHint").textContent, /check.*missing edits or attachments/i);
+  chrome.sendFrameMessage({ type: "lavish:queuePrompt", artifact_load_token: current, prompt: { prompt: "new note" } });
+  assert.equal(chrome.queued()[0].prompt, "new note");
+  assert.equal(chrome.frame.inert, false);
+  chrome.element("send").click();
+  chrome.sendSnapshot("current page");
+  await flushPromises();
+  chrome.runTimers(10_000);
+  const hint = chrome.element("sendHint");
+  assert.equal(hint.classList.contains("persistent"), true);
+  const failure = hint.textContent;
+  chrome.sendFrameMessage({ type: "lavish:endSession", artifact_load_token: previous });
+  assert.ok(hint.textContent.includes(failure));
+  assert.match(hint.textContent, /try it again/i);
 });
 
 test("a current load token accepts artifact messages before the frame load event", async () => {
