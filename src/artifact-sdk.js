@@ -2616,12 +2616,14 @@ export function createArtifactSdk(
     if (event.source !== parent) return;
     const msg = event.data || {};
     if (msg.type === "lavish:drain") {
+      // Flush any debounced draft/question state before the ack so the chrome persists it prior to navigation.
       if (reviewStateTimer) {
         window.clearTimeout(reviewStateTimer);
         reportReviewState();
       }
       postArtifactMessage("lavish:drained", {
         request_id: msg.request_id,
+        // Only accepted images (not rejected non-images) warrant asking the user to re-add them after reload.
         unqueued_images: Boolean(activeAttachments?.hasAcceptedImages()),
       });
       return;

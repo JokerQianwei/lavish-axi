@@ -861,6 +861,7 @@ function showSendHint(message = DEFAULT_SEND_HINT, holdMs = 2600, focusInput = t
 
 const RELOAD_IMAGES_HINT = "The artifact reloaded before your images were queued. Add them again on the updated page.";
 
+// Append rather than replace when a persistent send-failure hint is showing so neither notice hides the other.
 function showReloadHint(message) {
   revealConversation();
   if (!sendHintPersistent) showSendHint(message, 9000, false);
@@ -1330,7 +1331,7 @@ async function refreshChromeLoadHandoff(requestSequence) {
   if (!response.ok || !token) throw new Error("failed to refresh chrome handoff");
   if (requestSequence !== artifactLoadRequestSequence || ended) return false;
   chromeLoadToken = token;
-  // 握手只更新外壳身份。服务端记录的 load 不一定属于目前仍在显示的文档。
+  // Handoff only refreshes reviewer identity; the server's active load may not be the document currently displayed.
   return true;
 }
 
@@ -4072,8 +4073,8 @@ function scheduleArtifactLoadRecovery() {
   return true;
 }
 
-// 回执与按钮消息走同一个 postMessage 队列，收到回执后才可撤销旧文档的 token。
-// 页面可能已离开 SDK 或不再响应；不能让它无限阻止导航。
+// The ack shares the postMessage queue with SDK actions, so waiting for it drains in-flight
+// messages before rotating the load token; the timeout bounds navigation if the frame is unresponsive.
 function drainFrameBeforeNavigation(id) {
   frameDrain?.finish();
   frame.inert = true;
@@ -4971,6 +4972,8 @@ window.addEventListener("message", (event) => {
     // A pass can be stamped by the load that just lost a token race. Ask the current artifact
     // document to run the audit again instead of consuming the only pass for this cycle.
     if (msg.type === "lavish:layoutDiagnostics") postToFrame({ type: "lavish:requestLayoutDiagnostics" });
+    // Still reject late actions from the outgoing document (never admit under a grace window),
+    // but surface a retry hint instead of dropping them silently.
     if (
       messageToken &&
       messageToken === retiredFrameToken &&
