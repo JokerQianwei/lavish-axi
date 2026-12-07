@@ -782,6 +782,7 @@ export function createArtifactSdk(
       handleResult,
       collectReady,
       hasItems: () => items.length > 0,
+      hasAcceptedImages: () => items.some((item) => item.file),
       hasReady,
       hasPending,
       hasErrors,
@@ -2621,7 +2622,7 @@ export function createArtifactSdk(
       }
       postArtifactMessage("lavish:drained", {
         request_id: msg.request_id,
-        unqueued_images: Boolean(activeAttachments?.hasItems()),
+        unqueued_images: Boolean(activeAttachments?.hasAcceptedImages()),
       });
       return;
     }

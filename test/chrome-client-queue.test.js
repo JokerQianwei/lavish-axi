@@ -5668,6 +5668,8 @@ test("an outgoing frame that never acknowledges cannot prevent the next SDK from
   await flushPromises();
   const current = chrome.artifactLoadToken();
   assert.notEqual(current, previous);
+  assert.equal(chrome.element("sendHint").hidden, false);
+  assert.match(chrome.element("sendHint").textContent, /check.*missing edits or attachments/i);
   chrome.sendFrameMessage({ type: "lavish:queuePrompt", artifact_load_token: current, prompt: { prompt: "new note" } });
   assert.equal(chrome.queued()[0].prompt, "new note");
   assert.equal(chrome.frame.inert, false);

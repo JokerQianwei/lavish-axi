@@ -720,6 +720,20 @@ test("SDK drains the latest draft and reports an image still being read", async 
   assert.equal(sdk.posted.filter((msg) => msg.type === "lavish:reviewState").length, 1);
 });
 
+test("SDK drains a rejected PDF without asking for an image repaste", () => {
+  const sdk = bootSdk();
+  sdk.click(appendTo(sdk.body, cell("p", "Just prose")));
+  const card = sdk.card();
+  card.listeners.find((entry) => entry.type === "drop").handler({
+    preventDefault() {},
+    dataTransfer: { files: [{ name: "notes.pdf", type: "application/pdf" }] },
+  });
+  pressEscape(card.querySelector("textarea"));
+  assert.equal(sdk.card(), card);
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload" });
+  assert.equal(sdk.posted.at(-1).unqueued_images, false);
+});
+
 test("the served SDK echoes the snapshot request id", () => {
   const sdk = bootSdk();
 

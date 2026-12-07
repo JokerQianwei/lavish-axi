@@ -859,10 +859,9 @@ function showSendHint(message = DEFAULT_SEND_HINT, holdMs = 2600, focusInput = t
   if (focusInput) chatInput.focus();
 }
 
-function showReloadHint(images) {
-  const message = images
-    ? "The artifact reloaded before your images were queued. Add them again on the updated page."
-    : "The artifact reloaded before that action finished. Try it again on the updated page.";
+const RELOAD_IMAGES_HINT = "The artifact reloaded before your images were queued. Add them again on the updated page.";
+
+function showReloadHint(message) {
   revealConversation();
   if (!sendHintPersistent) showSendHint(message, 9000, false);
   else if (!sendHint.textContent.includes(message)) showSendHint(sendHint.textContent + " " + message, null, false);
@@ -4079,12 +4078,12 @@ function drainFrameBeforeNavigation(id) {
   frameDrain?.finish();
   frame.inert = true;
   return new Promise((resolve) => {
-    const finish = () => {
+    const finish = (timedOut = false) => {
       clearTimeout(timer);
       frameDrain = null;
-      resolve(undefined);
+      resolve(timedOut);
     };
-    const timer = setTimeout(finish, 500);
+    const timer = setTimeout(() => finish(true), 500);
     frameDrain = { id, finish };
     postToFrame({ type: "lavish:drain", request_id: id });
   });
@@ -4218,12 +4217,13 @@ async function replaceArtifactFrame({ recoveryRetry = false } = {}) {
   const token = String(load?.artifact_load_token || "");
   if (!Number.isSafeInteger(revision) || revision < 0 || !token) return recoverLater();
   if (frame.src && previousToken) {
-    await drainFrameBeforeNavigation(requestId);
+    const timedOut = await drainFrameBeforeNavigation(requestId);
     if (requestSequence !== artifactLoadRequestSequence || ended) {
       if (!frameDrain && artifactLoadToken === previousToken) frame.inert = false;
       return false;
     }
     retiredFrameToken = previousToken;
+    if (timedOut) showReloadHint("Check the updated page for missing edits or attachments and add them again.");
   }
   artifactLoadRecoveryAttempt = 0;
   artifactLoadRevision = revision;
@@ -4978,13 +4978,17 @@ window.addEventListener("message", (event) => {
         msg.type,
       )
     ) {
-      showReloadHint(msg.type === "lavish:uploadAttachment");
+      showReloadHint(
+        msg.type === "lavish:uploadAttachment"
+          ? RELOAD_IMAGES_HINT
+          : "The artifact reloaded before that action finished. Try it again on the updated page.",
+      );
     }
     return;
   }
   if (msg.type === "lavish:drained") {
     if (frameDrain && msg.request_id === frameDrain.id) {
-      if (msg.unqueued_images === true) showReloadHint(true);
+      if (msg.unqueued_images === true) showReloadHint(RELOAD_IMAGES_HINT);
       frameDrain.finish();
     }
     return;
