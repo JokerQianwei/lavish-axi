@@ -701,6 +701,25 @@ test("the served SDK acknowledges a reload on the same channel after the queued 
   assert.equal(ack.artifact_load_token, "load-token");
 });
 
+test("SDK drains the latest draft and reports an image still being read", async () => {
+  const sdk = bootSdk();
+  sdk.click(appendTo(sdk.body, cell("p", "Just prose")));
+  const card = sdk.card();
+  const input = card.querySelector(".lavish-attach-input");
+  input.files = [{ name: "shot.png", type: "image/png", size: 10, arrayBuffer: () => new Promise(() => {}) }];
+  input.listeners.find((entry) => entry.type === "change").handler();
+  const textarea = card.querySelector("textarea");
+  textarea.value = "final edit";
+  textarea.listeners.find((entry) => entry.type === "input").handler();
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload" });
+  const [state, ack] = sdk.posted.slice(-2);
+  assert.equal(state.state.card.text, "final edit");
+  assert.equal(ack.type, "lavish:drained");
+  assert.equal(ack.unqueued_images, true);
+  await sdk.runAllTimers();
+  assert.equal(sdk.posted.filter((msg) => msg.type === "lavish:reviewState").length, 1);
+});
+
 test("the served SDK echoes the snapshot request id", () => {
   const sdk = bootSdk();
 

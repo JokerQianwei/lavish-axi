@@ -859,6 +859,15 @@ function showSendHint(message = DEFAULT_SEND_HINT, holdMs = 2600, focusInput = t
   if (focusInput) chatInput.focus();
 }
 
+function showReloadHint(images) {
+  const message = images
+    ? "The artifact reloaded before your images were queued. Add them again on the updated page."
+    : "The artifact reloaded before that action finished. Try it again on the updated page.";
+  revealConversation();
+  if (!sendHintPersistent) showSendHint(message, 9000, false);
+  else if (!sendHint.textContent.includes(message)) showSendHint(sendHint.textContent + " " + message, null, false);
+}
+
 function hideSendHint(force = false) {
   if (sendHintPersistent && force !== true) return;
   clearTimeout(sendHintTimer);
@@ -4965,16 +4974,19 @@ window.addEventListener("message", (event) => {
     if (
       messageToken &&
       messageToken === retiredFrameToken &&
-      ["lavish:queuePrompt", "lavish:sendQueuedPrompts", "lavish:endSession"].includes(msg.type) &&
-      !sendHintPersistent
+      ["lavish:queuePrompt", "lavish:sendQueuedPrompts", "lavish:endSession", "lavish:uploadAttachment"].includes(
+        msg.type,
+      )
     ) {
-      revealConversation();
-      showSendHint("The artifact reloaded before that action finished. Try it again on the updated page.", 9000, false);
+      showReloadHint(msg.type === "lavish:uploadAttachment");
     }
     return;
   }
   if (msg.type === "lavish:drained") {
-    if (frameDrain && msg.request_id === frameDrain.id) frameDrain.finish();
+    if (frameDrain && msg.request_id === frameDrain.id) {
+      if (msg.unqueued_images === true) showReloadHint(true);
+      frameDrain.finish();
+    }
     return;
   }
   if (!frameDrain) frame.inert = false;

@@ -781,6 +781,7 @@ export function createArtifactSdk(
       rejectUnsupportedBatch,
       handleResult,
       collectReady,
+      hasItems: () => items.length > 0,
       hasReady,
       hasPending,
       hasErrors,
@@ -2250,12 +2251,14 @@ export function createArtifactSdk(
     };
   }
 
+  function reportReviewState() {
+    reviewStateTimer = 0;
+    postArtifactMessage("lavish:reviewState", { state: collectReviewState() });
+  }
+
   function scheduleReviewStateReport() {
     if (reviewStateTimer) window.clearTimeout(reviewStateTimer);
-    reviewStateTimer = window.setTimeout(() => {
-      reviewStateTimer = 0;
-      postArtifactMessage("lavish:reviewState", { state: collectReviewState() });
-    }, 120);
+    reviewStateTimer = window.setTimeout(reportReviewState, 120);
   }
 
   function restoreReviewState(state) {
@@ -2556,8 +2559,7 @@ export function createArtifactSdk(
         if (queued && sendNow) sendQueuedPrompts();
       } else if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
         // Close only when there is nothing to lose; excludes isComposing since mid-IME text isn't in textarea.value yet.
-        if (textarea.value.trim() || attachments.hasPending() || attachments.hasErrors() || attachments.hasReady())
-          return;
+        if (textarea.value.trim() || attachments.hasItems()) return;
         event.preventDefault();
         closeCard();
       }
@@ -2613,7 +2615,14 @@ export function createArtifactSdk(
     if (event.source !== parent) return;
     const msg = event.data || {};
     if (msg.type === "lavish:drain") {
-      postArtifactMessage("lavish:drained", { request_id: msg.request_id });
+      if (reviewStateTimer) {
+        window.clearTimeout(reviewStateTimer);
+        reportReviewState();
+      }
+      postArtifactMessage("lavish:drained", {
+        request_id: msg.request_id,
+        unqueued_images: Boolean(activeAttachments?.hasItems()),
+      });
       return;
     }
     if (msg.type === "lavish:setAnnotationMode") setAnnotationMode(msg.enabled);
