@@ -2193,16 +2193,11 @@ export function createArtifactSdk(
         const type = String(control.getAttribute("type") || control.type || "text").toLowerCase();
         if (["button", "submit", "reset", "file", "image", "password"].includes(type)) return;
         if (entries.length >= 200) return;
+        const name = String(control.getAttribute("name") || control.id || "");
         entries.push({
           el: control,
-          key: [
-            question,
-            String(control.getAttribute("name") || control.id || ""),
-            type,
-            String(control.getAttribute("value") || ""),
-          ]
-            .join("|")
-            .slice(0, 300),
+          key: [question, name, type, String(control.getAttribute("value") || "")].join("|").slice(0, 300),
+          name,
           index,
           question,
           type,
@@ -2223,14 +2218,31 @@ export function createArtifactSdk(
         activeCardContext && activeCardContext.tag !== "text" && text.trim()
           ? { selector: String(activeCardContext.selector || ""), text: text.slice(0, 4000) }
           : null,
-      fields: lavishQuestionControls().map((entry) => ({
-        key: entry.key,
-        index: entry.index,
-        question: entry.question,
-        type: entry.type,
-        value: String(entry.el.value === undefined || entry.el.value === null ? "" : entry.el.value).slice(0, 2000),
-        checked: entry.type === "checkbox" || entry.type === "radio" ? Boolean(entry.el.checked) : null,
-      })),
+      fields: lavishQuestionControls()
+        .filter(({ el, type }) => {
+          if (type === "radio") return el.checked && !el.defaultChecked;
+          if (type === "checkbox") return el.checked !== el.defaultChecked;
+          if (type === "text" || type === "textarea") return el.value !== el.defaultValue;
+          if (!el.options && el.value === el.defaultValue) return false;
+          // Ask the browser for implicit defaults too (first selectable option, range midpoint, etc.).
+          const form = document.createElement("form");
+          const initial = el.cloneNode(true);
+          initial.removeAttribute("form");
+          form.appendChild(initial);
+          window.HTMLFormElement.prototype.reset.call(form);
+          return el.options
+            ? Array.from(el.options).some((option, i) => option.selected !== initial.options[i].selected)
+            : el.value !== initial.value;
+        })
+        .map(({ key, name, index, question, type, el }) => ({
+          key,
+          name,
+          index,
+          question,
+          type,
+          value: String(el.value ?? "").slice(0, 2000),
+          checked: type === "checkbox" || type === "radio" ? Boolean(el.checked) : null,
+        })),
     };
   }
 
@@ -2248,9 +2260,20 @@ export function createArtifactSdk(
     if (fields.length) {
       const entries = lavishQuestionControls();
       for (const field of fields) {
+        const exact = entries.find((entry) => entry.type === field.type && entry.key === field.key);
+        if (field.type === "radio") {
+          if (exact && field.checked === true) exact.el.checked = true;
+          continue;
+        }
         const match =
-          entries.find((entry) => entry.key === field.key) ||
-          entries.find((entry) => entry.question === field.question && entry.index === field.index);
+          exact ||
+          entries.find(
+            (entry) =>
+              entry.question === field.question &&
+              entry.type === field.type &&
+              entry.name === field.name &&
+              entry.index === field.index,
+          );
         if (!match) continue;
         // No synthetic change/input events: the artifact's own handlers queue prompts, and
         // replaying them would silently re-queue answers the user already sent.
