@@ -2612,6 +2612,10 @@ export function createArtifactSdk(
     // without the source check the artifact could post to itself and drive the SDK.
     if (event.source !== parent) return;
     const msg = event.data || {};
+    if (msg.type === "lavish:drain") {
+      postArtifactMessage("lavish:drained", { request_id: msg.request_id });
+      return;
+    }
     if (msg.type === "lavish:setAnnotationMode") setAnnotationMode(msg.enabled);
     if (msg.type === "lavish:setTheme" && (msg.theme === "light" || msg.theme === "dark")) {
       chromeTheme = msg.theme;

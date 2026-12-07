@@ -332,6 +332,9 @@ let artifactLoadRequestSequence = Number(sessionData.initialArtifactLoadSequence
 let chromeLoadToken = String(sessionData.chromeLoadToken || "");
 artifactLoadToken = String(sessionData.initialArtifactLoadToken || "");
 let artifactSpokeToken = "";
+let retiredFrameToken = "";
+/** @type {{ id: string, finish: () => void } | null} */
+let frameDrain = null;
 let artifactMessageSequence = 0;
 let layoutDiagnosticSequence = 0;
 let artifactLoadRecoveryAttempt = 0;
@@ -1319,10 +1322,7 @@ async function refreshChromeLoadHandoff(requestSequence) {
   if (!response.ok || !token) throw new Error("failed to refresh chrome handoff");
   if (requestSequence !== artifactLoadRequestSequence || ended) return false;
   chromeLoadToken = token;
-  const revision = Number(data?.artifact_revision);
-  const loadToken = String(data?.artifact_load_token || "");
-  if (Number.isSafeInteger(revision) && revision >= 0) artifactLoadRevision = revision;
-  if (loadToken) artifactLoadToken = loadToken;
+  // 握手只更新外壳身份。服务端记录的 load 不一定属于目前仍在显示的文档。
   return true;
 }
 
@@ -4064,6 +4064,23 @@ function scheduleArtifactLoadRecovery() {
   return true;
 }
 
+// 回执与按钮消息走同一个 postMessage 队列，收到回执后才可撤销旧文档的 token。
+// 页面可能已离开 SDK 或不再响应；不能让它无限阻止导航。
+function drainFrameBeforeNavigation(id) {
+  frameDrain?.finish();
+  frame.inert = true;
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      frameDrain = null;
+      resolve(undefined);
+    };
+    const timer = setTimeout(finish, 500);
+    frameDrain = { id, finish };
+    postToFrame({ type: "lavish:drain", request_id: id });
+  });
+}
+
 // The backoff budget belongs to the load attempt that started it, not to the page: anything
 // asking for a fresh load - a live reload, Reload artifact, a takeover - gets the whole budget
 // again, and only the recovery timer's own retries spend it down. A page that carried an
@@ -4191,6 +4208,14 @@ async function replaceArtifactFrame({ recoveryRetry = false } = {}) {
   const revision = Number(load?.artifact_revision);
   const token = String(load?.artifact_load_token || "");
   if (!Number.isSafeInteger(revision) || revision < 0 || !token) return recoverLater();
+  if (frame.src && previousToken) {
+    await drainFrameBeforeNavigation(requestId);
+    if (requestSequence !== artifactLoadRequestSequence || ended) {
+      if (!frameDrain && artifactLoadToken === previousToken) frame.inert = false;
+      return false;
+    }
+    retiredFrameToken = previousToken;
+  }
   artifactLoadRecoveryAttempt = 0;
   artifactLoadRevision = revision;
   artifactLoadToken = token;
@@ -4937,8 +4962,22 @@ window.addEventListener("message", (event) => {
     // A pass can be stamped by the load that just lost a token race. Ask the current artifact
     // document to run the audit again instead of consuming the only pass for this cycle.
     if (msg.type === "lavish:layoutDiagnostics") postToFrame({ type: "lavish:requestLayoutDiagnostics" });
+    if (
+      messageToken &&
+      messageToken === retiredFrameToken &&
+      ["lavish:queuePrompt", "lavish:sendQueuedPrompts", "lavish:endSession"].includes(msg.type) &&
+      !sendHintPersistent
+    ) {
+      revealConversation();
+      showSendHint("The artifact reloaded before that action finished. Try it again on the updated page.", 9000, false);
+    }
     return;
   }
+  if (msg.type === "lavish:drained") {
+    if (frameDrain && msg.request_id === frameDrain.id) frameDrain.finish();
+    return;
+  }
+  if (!frameDrain) frame.inert = false;
   const messageSequence = ++artifactMessageSequence;
   artifactSpokeToken = messageToken;
   clearTimeout(artifactSilenceTimer);
@@ -5341,6 +5380,7 @@ document.addEventListener(
   true,
 );
 frame.addEventListener("load", () => {
+  if (!frameDrain) frame.inert = false;
   if (artifactSpokeToken !== artifactLoadToken) armArtifactAvailabilityProbe(artifactLoadToken);
   postToFrame({ type: "lavish:setAnnotationMode", enabled: annotation && !ended });
   postToFrame({ type: "lavish:setTheme", theme: resolvedTheme() });

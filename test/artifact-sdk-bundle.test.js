@@ -690,6 +690,17 @@ test("a requested layout diagnostic publishes even when the result is unchanged"
   assert.deepEqual(diagnostics[1].findings, diagnostics[0].findings);
 });
 
+test("the served SDK acknowledges a reload on the same channel after the queued action", () => {
+  const sdk = bootSdk();
+  sdk.api.queuePrompt("decision");
+  sdk.sendChromeMessage({ type: "lavish:drain", request_id: "reload-17" });
+  const [note, ack] = sdk.posted.slice(-2);
+  assert.equal(note.prompt.prompt, "decision");
+  assert.equal(ack.type, "lavish:drained");
+  assert.equal(ack.request_id, "reload-17");
+  assert.equal(ack.artifact_load_token, "load-token");
+});
+
 test("the served SDK echoes the snapshot request id", () => {
   const sdk = bootSdk();
 
