@@ -39,6 +39,9 @@ function createElement(tag) {
     getAttribute(name) {
       return attributes.has(name) ? attributes.get(name) : null;
     },
+    removeAttribute(name) {
+      attributes.delete(name);
+    },
     matches(selectorList) {
       return String(selectorList)
         .split(",")
@@ -226,6 +229,12 @@ function bootSdk({
   };
   const windowListeners = [];
   sandbox.window = {
+    HTMLFormElement: class {
+      children = [];
+      reset() {
+        for (const input of this.children) input.value = input.defaultValue.replace(/[\r\n]/g, "");
+      }
+    },
     addEventListener: (type, handler) => windowListeners.push({ type, handler }),
     removeEventListener() {},
     setTimeout: scheduleTimer,
@@ -251,6 +260,9 @@ function bootSdk({
     // The SDK checks `instanceof Element`, so a stub that must pass that check takes this prototype.
     asElement(stub) {
       return Object.setPrototypeOf(stub, sandbox.Element.prototype);
+    },
+    change(target) {
+      for (const listener of documentListeners.filter((entry) => entry.type === "change")) listener.handler({ target });
     },
     // Returns the dispatched event so a test can tell whether the SDK swallowed the click.
     click(target, modifiers = {}) {
@@ -427,6 +439,121 @@ for (const { label, attributes, enabled } of [
     assert.equal(mode.artifact_load_token, "load-token");
   });
 }
+
+function reviewInput(value, defaultChecked, checked = defaultChecked, name = "choice") {
+  const input = createElement("input");
+  const type = typeof defaultChecked === "boolean" ? "radio" : "text";
+  input.setAttribute("value", value);
+  input.setAttribute("type", type);
+  input.setAttribute("name", name);
+  return Object.assign(input, {
+    value: type === "text" ? value.replace(/[\r\n]/g, "") : value,
+    defaultValue: value,
+    defaultChecked,
+    checked,
+    cloneNode() {
+      return Object.assign(reviewInput(value, defaultChecked, checked, name), { value: this.value });
+    },
+  });
+}
+
+function reviewForm(questions) {
+  const sdk = bootSdk();
+  const scopes = Object.entries(questions).map(([question, controls]) => {
+    const scope = createElement("form");
+    scope.setAttribute("data-lavish-question", question);
+    for (const control of controls) scope.appendChild(sdk.asElement(control));
+    scope.querySelectorAll = () => controls;
+    return scope;
+  });
+  sdk.document.querySelectorAll = (selector) => (selector === "[data-lavish-question]" ? scopes : []);
+  return {
+    snapshot(changed) {
+      sdk.change(changed);
+      sdk.runTimersOf(120);
+      return sdk.posted.filter((msg) => msg.type === "lavish:reviewState").at(-1).state;
+    },
+    restore(state) {
+      sdk.sendChromeMessage({ type: "lavish:restoreReviewState", state });
+    },
+  };
+}
+
+test("removing the first default radio leaves its replacement selected", () => {
+  const before = [reviewInput("a", true), reviewInput("b", false), reviewInput("c", false)];
+  const state = reviewForm({ q: before }).snapshot(before[0]);
+  const after = [reviewInput("b", true), reviewInput("c", false)];
+  reviewForm({ q: after }).restore(state);
+  assert.equal(after.find((el) => el.checked)?.value, "b");
+});
+
+test("an edited radio follows its key when its index shifts", () => {
+  const before = [reviewInput("a", true, false), reviewInput("b", false), reviewInput("c", false, true)];
+  const state = reviewForm({ q: before }).snapshot(before[2]);
+  assert.deepEqual(
+    Array.from(state.fields, (field) => field.value),
+    ["c"],
+  );
+  const after = [reviewInput("b", false), reviewInput("c", false)];
+  reviewForm({ q: after }).restore(state);
+  assert.equal(after[1].checked, true);
+});
+
+test("removing the user's radio choice doesn't select an unrelated option at its index", () => {
+  const before = [reviewInput("a", true, false), reviewInput("b", false, true)];
+  const state = reviewForm({ q: before }).snapshot(before[1]);
+  const after = [reviewInput("a", true), reviewInput("c", false)];
+  reviewForm({ q: after }).restore(state);
+  assert.deepEqual(
+    after.map((el) => el.checked),
+    [true, false],
+  );
+});
+
+test("editing one question leaves another question's new defaults alone", () => {
+  const note = Object.assign(reviewInput("old", null), { value: "my note" });
+  const before = [reviewInput("a", true), reviewInput("b", false), reviewInput("old", null)];
+  const state = reviewForm({ note: [note], q: before }).snapshot(note);
+  const after = [reviewInput("a", false), reviewInput("b", true), reviewInput("new", null)];
+  const newNote = reviewInput("new placeholder", null);
+  reviewForm({ note: [newNote], q: after }).restore(state);
+  assert.equal(newNote.value, "my note");
+  assert.deepEqual(
+    after.map((el) => el.checked),
+    [false, true, null],
+  );
+  assert.equal(after[2].value, "new");
+});
+
+test("an untouched single-line input with a newline in its HTML default keeps the refreshed default", () => {
+  const note = reviewInput("old\nvalue", null);
+  const choice = reviewInput("b", false, true);
+  const state = reviewForm({ note: [note], q: [choice] }).snapshot(choice);
+  assert.deepEqual(
+    Array.from(state.fields, (field) => field.question),
+    ["q"],
+  );
+  const after = reviewInput("new", null);
+  reviewForm({ note: [after] }).restore(state);
+  assert.equal(after.value, "new");
+});
+
+test("legacy unchecked radio fields cannot clear the HTML default", () => {
+  const choice = reviewInput("b", true);
+  reviewForm({ q: [choice] }).restore({
+    fields: [{ type: "radio", key: "q|choice|radio|b", question: "q", index: 0, checked: false }],
+  });
+  assert.equal(choice.checked, true);
+});
+
+test("a replaced text field cannot overwrite a radio value or a renamed field at its index", () => {
+  const before = Object.assign(reviewInput("old", null), { value: "" });
+  const state = reviewForm({ q: [before] }).snapshot(before);
+  for (const after of [reviewInput("yes", true), reviewInput("yes", null, null, "other")]) {
+    reviewForm({ q: [after] }).restore(state);
+    assert.equal(after.value, "yes");
+  }
+});
 
 // Applying the page's "off" default closes no card, so it must not report one gone: the chrome
 // saves every `card: null` report over the stored draft, and the frame's load event that replays
