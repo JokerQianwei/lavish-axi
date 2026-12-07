@@ -39,6 +39,9 @@ function createElement(tag) {
     getAttribute(name) {
       return attributes.has(name) ? attributes.get(name) : null;
     },
+    removeAttribute(name) {
+      attributes.delete(name);
+    },
     matches(selectorList) {
       return String(selectorList)
         .split(",")
@@ -226,6 +229,12 @@ function bootSdk({
   };
   const windowListeners = [];
   sandbox.window = {
+    HTMLFormElement: class {
+      children = [];
+      reset() {
+        for (const input of this.children) input.value = input.defaultValue.replace(/[\r\n]/g, "");
+      }
+    },
     addEventListener: (type, handler) => windowListeners.push({ type, handler }),
     removeEventListener() {},
     setTimeout: scheduleTimer,
@@ -440,7 +449,15 @@ function reviewInput(value, defaultChecked, checked = defaultChecked, name = "ch
   input.setAttribute("value", value);
   input.setAttribute("type", type);
   input.setAttribute("name", name);
-  return Object.assign(input, { value, defaultValue: value, defaultChecked, checked });
+  return Object.assign(input, {
+    value: type === "text" ? value.replace(/[\r\n]/g, "") : value,
+    defaultValue: value,
+    defaultChecked,
+    checked,
+    cloneNode() {
+      return Object.assign(reviewInput(value, defaultChecked, checked, name), { value: this.value });
+    },
+  });
 }
 
 function reviewForm(questions) {
@@ -509,6 +526,19 @@ test("editing one question leaves another question's new defaults alone", () => 
     [false, true, null],
   );
   assert.equal(after[2].value, "new");
+});
+
+test("an untouched single-line input with a newline in its HTML default keeps the refreshed default", () => {
+  const note = reviewInput("old\nvalue", null);
+  const choice = reviewInput("b", false, true);
+  const state = reviewForm({ note: [note], q: [choice] }).snapshot(choice);
+  assert.deepEqual(
+    Array.from(state.fields, (field) => field.question),
+    ["q"],
+  );
+  const after = reviewInput("new", null);
+  reviewForm({ note: [after] }).restore(state);
+  assert.equal(after.value, "new");
 });
 
 test("legacy unchecked radio fields cannot clear the HTML default", () => {

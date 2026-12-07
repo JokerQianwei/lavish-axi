@@ -2222,7 +2222,6 @@ export function createArtifactSdk(
         .filter(({ el, type }) => {
           if (type === "radio") return el.checked && !el.defaultChecked;
           if (type === "checkbox") return el.checked !== el.defaultChecked;
-          if (type === "text" || type === "textarea") return el.value !== el.defaultValue;
           if (!el.options && el.value === el.defaultValue) return false;
           // Ask the browser for implicit defaults too (first selectable option, range midpoint, etc.).
           const form = document.createElement("form");
