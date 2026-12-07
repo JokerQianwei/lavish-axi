@@ -2218,12 +2218,17 @@ export function createArtifactSdk(
         activeCardContext && activeCardContext.tag !== "text" && text.trim()
           ? { selector: String(activeCardContext.selector || ""), text: text.slice(0, 4000) }
           : null,
+      // Record only controls modified from their HTML defaults so untouched fields do not overwrite
+      // refreshed defaults after a reload. Radios record only a newly selected option; unselected
+      // radios are omitted so they never clear a default.
       fields: lavishQuestionControls()
         .filter(({ el, type }) => {
           if (type === "radio") return el.checked && !el.defaultChecked;
           if (type === "checkbox") return el.checked !== el.defaultChecked;
           if (!el.options && el.value === el.defaultValue) return false;
-          // Ask the browser for implicit defaults too (first selectable option, range midpoint, etc.).
+          // Ask the browser for implicit/normalized defaults too (first selectable option, range
+          // midpoint, single-line input newline stripping). Detach any `form` attribute so reset()
+          // applies to the clone.
           const form = document.createElement("form");
           const initial = el.cloneNode(true);
           initial.removeAttribute("form");
@@ -2261,9 +2266,13 @@ export function createArtifactSdk(
       for (const field of fields) {
         const exact = entries.find((entry) => entry.type === field.type && entry.key === field.key);
         if (field.type === "radio") {
+          // Never fall back by index or write `false`: removing an option must not select a
+          // shifted neighbor, and legacy snapshots with `checked: false` must not clear a default.
           if (exact && field.checked === true) exact.el.checked = true;
           continue;
         }
+        // Index fallback requires question, type, and name to match so a replaced or renamed
+        // control at the same position is not overwritten by a different field's answer.
         const match =
           exact ||
           entries.find(

@@ -440,9 +440,6 @@ for (const { label, attributes, enabled } of [
   });
 }
 
-// Applying the page's "off" default closes no card, so it must not report one gone: the chrome
-// saves every `card: null` report over the stored draft, and the frame's load event that replays
-// that draft can arrive after a slow image, later than the report.
 function reviewInput(value, defaultChecked, checked = defaultChecked, name = "choice") {
   const input = createElement("input");
   const type = typeof defaultChecked === "boolean" ? "radio" : "text";
@@ -558,6 +555,9 @@ test("a replaced text field cannot overwrite a radio value or a renamed field at
   }
 });
 
+// Applying the page's "off" default closes no card, so it must not report one gone: the chrome
+// saves every `card: null` report over the stored draft, and the frame's load event that replays
+// that draft can arrive after a slow image, later than the report.
 test("a page that declares off reports no review state at boot", () => {
   const sdk = bootSdk({ htmlAnnotate: "off" });
   sdk.runTimers();
