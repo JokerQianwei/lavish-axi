@@ -1609,6 +1609,29 @@ body.lavish {
   margin: 5px 0 0;
   padding-left: 18px;
 }
+/* 嵌套列表同样逐层收紧，第 4 层起不再新增左缩进，避免 40 层列表把文字挤成窄条或推出侧栏。 */
+.chat-md li > ul ul,
+.chat-md li > ol ul,
+.chat-md li > ul ol,
+.chat-md li > ol ol {
+  padding-left: 14px;
+}
+.chat-md li > ul ul ul,
+.chat-md li > ul ul ol,
+.chat-md li > ul ol ul,
+.chat-md li > ul ol ol,
+.chat-md li > ol ul ul,
+.chat-md li > ol ul ol,
+.chat-md li > ol ol ul,
+.chat-md li > ol ol ol {
+  padding-left: 10px;
+}
+.chat-md li ul ul ul ul,
+.chat-md li ol ol ol ol,
+.chat-md li ul ol ul ol,
+.chat-md li ol ul ol ul {
+  padding-left: 0;
+}
 .chat-md li::marker {
   color: var(--fg-label);
 }
@@ -1828,6 +1851,22 @@ body.lavish {
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg-muted);
+}
+/* 嵌套引用逐层收紧：每层只付少量左缩进，不再叠加边框与底色，深引用的文字仍留在侧栏里。 */
+.chat-md blockquote blockquote {
+  margin: 4px 0 0;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.chat-md blockquote blockquote blockquote {
+  padding-left: 8px;
+}
+/* 第 4 层及更深：不再新增左缩进（该选择器对任何深度 >= 4 的引用都命中），
+   32 层引用的累计缩进因此稳定在 12 + 10 + 8 + 8 = 38px，文字不会被推出 440px 侧栏。 */
+.chat-md blockquote blockquote blockquote blockquote {
+  padding-left: 0;
 }
 .chat-md blockquote > :last-child {
   margin-bottom: 0;

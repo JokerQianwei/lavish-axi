@@ -790,6 +790,15 @@ test("annotate switch shows an accent track and accent-ink knob when enabled", a
   assert.match(js, /annotationSwitch\.setAttribute\("aria-pressed", String\(annotation\)\)/);
 });
 
+test("deeply nested block quotes stop adding indentation so their text stays in the panel", async () => {
+  const css = await chromeCssSource();
+
+  assert.match(css, /\.chat-md blockquote blockquote\{[^}]*padding:0 0 0 10px/);
+  assert.match(css, /\.chat-md blockquote blockquote\{[^}]*border:0/);
+  assert.match(css, /\.chat-md blockquote blockquote blockquote blockquote\{padding-left:0;?\}/);
+  assert.match(css, /\.chat-md li ul ul ul ul[^{]*\{padding-left:0;?\}/);
+});
+
 test("chrome declares the Lavish design-system tokens", async () => {
   const css = await chromeCssSource();
 

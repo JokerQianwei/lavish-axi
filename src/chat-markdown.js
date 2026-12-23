@@ -222,7 +222,18 @@ function createChatMarkdown() {
       if (line >= endLine) break;
       if (state.sCount[line] < state.blkIndent) break;
       if (state.level >= maxNesting) {
-        const text = state.getLines(line, endLine, state.blkIndent, false).replace(/\n+$/, "");
+        // 仅把这层容器里、仍未退出的行降级为转义文本；遇到退回外层（缩进小于 blkIndent 或已离开
+        // 引用范围）的行就停下，把剩余内容交还给外层解析，避免列表后的正文与链接一起被吞成纯文本。
+        let capEnd = line;
+        let lastContent = line;
+        while (capEnd < endLine && (state.isEmpty(capEnd) || state.sCount[capEnd] >= state.blkIndent)) {
+          if (!state.isEmpty(capEnd)) lastContent = capEnd;
+          capEnd += 1;
+        }
+        const text = state
+          .getLines(line, lastContent + 1, state.blkIndent, false)
+          .replace(/^[ \t]+/gm, "")
+          .replace(/\n+$/, "");
         if (text.trim()) {
           const open = state.push("paragraph_open", "p", 1);
           open.block = true;
@@ -232,7 +243,7 @@ function createChatMarkdown() {
           const close = state.push("paragraph_close", "p", -1);
           close.block = true;
         }
-        state.line = endLine;
+        state.line = lastContent + 1;
         break;
       }
       const prevLine = state.line;

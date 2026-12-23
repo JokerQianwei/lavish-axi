@@ -238,6 +238,26 @@ test("nesting beyond the parser depth cap degrades to escaped text instead of dr
   assert.ok(quoteHtml.includes("<p>after</p>"));
 });
 
+test("only the over-deep range degrades to text; blocks after it still parse normally", () => {
+  const deep = Array.from({ length: 40 }, (_, index) => "  ".repeat(index) + "- level " + index).join("\n");
+  const html = renderChatMarkdown(
+    deep + "\n\nAFTER TEXT\n\n[file](file:///src/a.go) and [link](https://example.com/x)",
+  );
+  assert.ok(html.includes("level 39"), "the deep list tail survives");
+  assert.ok(html.includes("<p>AFTER TEXT</p>"), "a paragraph after the deep list is parsed, not literal text");
+  assert.match(
+    html,
+    /<button type="button" class="chat-file-ref" title="file:\/\/\/src\/a\.go"[^>]*><span class="chat-file-ref-name">a\.go<\/span><\/button>/,
+  );
+  assert.match(html, /<a href="https:\/\/example\.com\/x" target="_blank" rel="noopener noreferrer">link<\/a>/);
+  assert.doesNotMatch(html, /\[file\]\(file:/);
+  assert.doesNotMatch(html, /\[link\]\(https:/);
+  const quote = ">".repeat(60) + " deep text\n\nafter [ok](https://example.com/y) and [f](file:///src/a.go)";
+  const quoteHtml = renderChatMarkdown(quote);
+  assert.ok(quoteHtml.includes('<p>after <a href="https://example.com/y"'));
+  assert.ok(quoteHtml.includes('class="chat-file-ref"'));
+});
+
 test("a custom link label never carries a nested anchor that skips target or rel", () => {
   assert.equal(
     renderChatMarkdown("[参见 <https://example.com>](file:///src/a.go)"),
