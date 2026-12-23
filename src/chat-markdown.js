@@ -112,24 +112,26 @@ function fileRefToken(state, href) {
   return token;
 }
 
-// 链接收尾：http(s) 补 target/rel；file:// 改写成文件徽章（附件文件名已隐含就不重复显示标签）。
+// 链接内部可能被自动链接（linkify/autolink）再插入一层 link token，而 HTML 不允许 <a> 嵌套：
+// 去掉内层链接标记，保留其中的文字与强调。
+function stripNestedLinks(tokens) {
+  return tokens.filter((token) => token.type !== "link_open" && token.type !== "link_close");
+}
+
+// 链接收尾：http(s) 补 target/rel；file:// 改写成文件徽章（文件名已隐含就不重复显示标签）。
 // validateLink 已挡下其余协议，这里能见到的 link_open 只有这两类。
 function rewriteLinks(state) {
   for (const block of state.tokens) {
     if (block.type !== "inline" || !Array.isArray(block.children)) continue;
     const source = block.children;
+    if (!source.some((token) => token.type === "link_open")) continue;
     const out = [];
-    for (let i = 0; i < source.length; i += 1) {
+    let i = 0;
+    while (i < source.length) {
       const token = source[i];
       if (token.type !== "link_open") {
         out.push(token);
-        continue;
-      }
-      const href = attrValue(token, "href");
-      if (/^https?:\/\//i.test(href)) {
-        token.attrSet("target", "_blank");
-        token.attrSet("rel", "noopener noreferrer");
-        out.push(token);
+        i += 1;
         continue;
       }
       const inner = [];
@@ -144,10 +146,20 @@ function rewriteLinks(state) {
         }
         inner.push(child);
       }
-      i = j;
+      const close = j < source.length && source[j].type === "link_close" ? source[j] : null;
+      i = j + 1;
+      const href = attrValue(token, "href");
+      const cleaned = stripNestedLinks(inner);
+      if (/^https?:\/\//i.test(href)) {
+        token.attrSet("target", "_blank");
+        token.attrSet("rel", "noopener noreferrer");
+        out.push(token, ...cleaned);
+        if (close) out.push(close);
+        continue;
+      }
       const name = fileBadgeName(href);
       const baseName = fileBadgeName(href.split("#")[0]);
-      const label = innerText(inner);
+      const label = innerText(cleaned);
       const labelKey = normalizeLabel(label);
       const autoLink = token.markup === "linkify" || token.markup === "autolink";
       const keepLabel =
@@ -157,7 +169,7 @@ function rewriteLinks(state) {
         labelKey !== normalizeLabel(name) &&
         labelKey !== normalizeLabel(href);
       if (keepLabel) {
-        out.push(...inner);
+        out.push(...cleaned);
         const gap = new state.Token("text", "", 0);
         gap.content = " ";
         out.push(gap);
@@ -197,6 +209,52 @@ function createChatMarkdown() {
   });
   // 中文标点紧贴 `**` / `~~` 时也能闭合强调（CommonMark 默认把全角标点当标点，会判成打不开）。
   md.use(markdownItCjkFriendly);
+  // markdown-it 默认在嵌套层级达到上限时把剩余行直接丢弃；对对话栏来说那是吞内容。
+  // 包一层 tokenize：到上限时把剩余内容按转义文本段落输出，保留全部文字。
+  md.block.tokenize = function tokenize(state, startLine, endLine) {
+    const rules = this.ruler.getRules("");
+    const len = rules.length;
+    const maxNesting = state.md.options.maxNesting;
+    let line = startLine;
+    let hasEmptyLines = false;
+    while (line < endLine) {
+      state.line = line = state.skipEmptyLines(line);
+      if (line >= endLine) break;
+      if (state.sCount[line] < state.blkIndent) break;
+      if (state.level >= maxNesting) {
+        const text = state.getLines(line, endLine, state.blkIndent, false).replace(/\n+$/, "");
+        if (text.trim()) {
+          const open = state.push("paragraph_open", "p", 1);
+          open.block = true;
+          const literal = state.push("chat_block_literal", "", 0);
+          literal.block = false;
+          literal.content = text;
+          const close = state.push("paragraph_close", "p", -1);
+          close.block = true;
+        }
+        state.line = endLine;
+        break;
+      }
+      const prevLine = state.line;
+      let ok = false;
+      for (let i = 0; i < len; i += 1) {
+        ok = rules[i](state, line, endLine, false);
+        if (ok) {
+          if (prevLine >= state.line) throw new Error("block rule didn't increment state.line");
+          break;
+        }
+      }
+      if (!ok) throw new Error("none of the block rules matched");
+      state.tight = !hasEmptyLines;
+      if (state.isEmpty(state.line - 1)) hasEmptyLines = true;
+      line = state.line;
+      if (line < endLine && state.isEmpty(line)) {
+        hasEmptyLines = true;
+        line += 1;
+        state.line = line;
+      }
+    }
+  };
   md.validateLink = (url) => {
     const value = String(url || "");
     return value.length <= MAX_DESTINATION_LENGTH && ALLOWED_DESTINATION.test(value);
@@ -206,6 +264,7 @@ function createChatMarkdown() {
   md.core.ruler.after("linkify", "chat_links_and_files", rewriteLinks);
   md.core.ruler.after("chat_links_and_files", "chat_task_list", taskListMarks);
   md.renderer.rules.chat_image_literal = (tokens, idx) => escapeHtml(tokens[idx].content);
+  md.renderer.rules.chat_block_literal = (tokens, idx) => escapeHtml(tokens[idx].content).replace(/\n/g, "<br>\n");
   md.renderer.rules.chat_task = (tokens, idx) => {
     const checked = Boolean(tokens[idx].meta?.checked);
     return (
@@ -268,10 +327,8 @@ function createChatMarkdown() {
 const chatMarkdown = createChatMarkdown();
 
 function renderChatMarkdown(text) {
-  const source = String(text ?? "")
-    .replace(/\r\n?/g, "\n")
-    .trim();
-  if (!source) return "";
+  const source = String(text ?? "").replace(/\r\n?/g, "\n");
+  if (!source.trim()) return "";
   return chatMarkdown.render(source).trim();
 }
 

@@ -212,11 +212,67 @@ test("thematic breaks split paragraphs and CRLF input is normalized", () => {
   );
 });
 
+test("leading indentation survives parsing: sibling lists stay siblings and indented code stays code", () => {
+  assert.equal(renderChatMarkdown("  - A\n  - B"), "<ul>\n<li>A</li>\n<li>B</li>\n</ul>");
+  assert.equal(
+    renderChatMarkdown("    code line"),
+    '<div class="chat-code"><div class="chat-code-head"><span></span>' +
+      '<button type="button" class="chat-code-copy" data-copy-label="Copy" aria-label="Copy code">Copy</button>' +
+      "</div><pre><code>code line</code></pre></div>",
+  );
+  assert.equal(renderChatMarkdown("  - A\n  - B\n"), "<ul>\n<li>A</li>\n<li>B</li>\n</ul>");
+});
+
+test("nesting beyond the parser depth cap degrades to escaped text instead of dropping content", () => {
+  const deep = Array.from({ length: 40 }, (_, index) => "  ".repeat(index) + "- item " + index).join("\n");
+  const withTail = deep + "\n\nAFTER TEXT";
+  const html = renderChatMarkdown(withTail);
+  assert.match(html, /<ul>/);
+  assert.ok(html.includes("item 0"), "first item survives");
+  assert.ok(html.includes("item 39"), "last item is not swallowed by the depth cap");
+  assert.ok(html.includes("AFTER TEXT"), "text after the deep list survives");
+  const deepQuote = ">".repeat(60) + " <script>alert(1)</script> **not bold**\n\nafter";
+  const quoteHtml = renderChatMarkdown(deepQuote);
+  assert.ok(quoteHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt; **not bold**"));
+  assert.ok(!quoteHtml.includes("<script>"));
+  assert.ok(quoteHtml.includes("<p>after</p>"));
+});
+
+test("a custom link label never carries a nested anchor that skips target or rel", () => {
+  assert.equal(
+    renderChatMarkdown("[参见 <https://example.com>](file:///src/a.go)"),
+    "<p>参见 https://example.com " +
+      '<button type="button" class="chat-file-ref" title="file:///src/a.go" data-copy="file:///src/a.go" ' +
+      'data-copy-label="a.go" aria-label="Copy path file:///src/a.go">' +
+      '<span class="chat-file-ref-name">a.go</span></button></p>',
+  );
+  assert.equal(
+    renderChatMarkdown("[**see** <https://a.example/>](https://b.example/)"),
+    '<p><a href="https://b.example/" target="_blank" rel="noopener noreferrer"><strong>see</strong> https://a.example/</a></p>',
+  );
+  assert.equal(
+    renderChatMarkdown("[**bold** name](file:///src/a.go)"),
+    "<p><strong>bold</strong> name " +
+      '<button type="button" class="chat-file-ref" title="file:///src/a.go" data-copy="file:///src/a.go" ' +
+      'data-copy-label="a.go" aria-label="Copy path file:///src/a.go">' +
+      '<span class="chat-file-ref-name">a.go</span></button></p>',
+  );
+  // 任何渲染结果里都不应出现嵌套 <a>。
+  for (const src of [
+    "[参见 <https://example.com>](file:///src/a.go)",
+    "[**see** <https://a.example/>](https://b.example/)",
+    "plain <https://example.com> and [docs](https://example.com/x)",
+  ]) {
+    assert.doesNotMatch(renderChatMarkdown(src), /<a [^>]*>[^<]*<a /);
+  }
+});
+
 test("extreme nested lists and long identifiers render without stalling", () => {
   const deepLists = Array.from({ length: 40 }, (_, index) => "  ".repeat(index) + "- item " + index).join("\n");
   const started = performance.now();
   const deepHtml = renderChatMarkdown(deepLists);
   assert.match(deepHtml, /<ul>/);
+  assert.ok(deepHtml.includes("item 39"), "the depth cap must not drop the tail of a deep list");
   const longWord = "`" + "a".repeat(500) + "`";
   assert.match(renderChatMarkdown(longWord), /<code>a{500}<\/code>/);
   const n = 50_000;
