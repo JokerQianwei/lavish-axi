@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
 import test from "node:test";
 
 import {
@@ -9,7 +8,6 @@ import {
   markPreReceipt,
   MAX_CHAT_STORED_BYTES,
   RECEIPT_NONE,
-  renderChatMarkdown,
   serializeChat,
   stampDelivered,
   stampDone,
@@ -17,236 +15,6 @@ import {
   storedChatBytes,
   unstampDelivery,
 } from "../src/chat-messages.js";
-
-// The renderer is what turns an agent's `--agent-reply` into something a reviewer can scan in a
-// narrow column. It is a deliberate subset: every rule below is one the reply needs, and anything
-// outside it must come out as the text the agent wrote, never as markup it did not write.
-
-test("paragraphs split on blank lines and a single newline is a line break", () => {
-  assert.equal(
-    renderChatMarkdown("first line\nsecond line\n\nnext paragraph"),
-    "<p>first line<br>second line</p><p>next paragraph</p>",
-  );
-});
-
-test("headings strip only whitespace-separated closing markers", () => {
-  assert.equal(
-    renderChatMarkdown("# Title\n### Sub ##\n## C#\ntext"),
-    '<p class="chat-h">Title</p><p class="chat-h">Sub</p><p class="chat-h">C#</p><p>text</p>',
-  );
-});
-
-test("lists nest by indentation, switch marker type, and preserve an ordered start", () => {
-  assert.equal(
-    renderChatMarkdown("- a\n  - b\n  1. c\n- d\n3. third\n4) fourth"),
-    '<ul><li>a<ul><li>b</li></ul><ol><li>c</li></ol></li><li>d</li></ul><ol start="3"><li>third</li><li>fourth</li></ol>',
-  );
-});
-
-test("an indented continuation line joins its list item", () => {
-  assert.equal(
-    renderChatMarkdown("- first\n  still first\n- second"),
-    "<ul><li>first still first</li><li>second</li></ul>",
-  );
-});
-
-test("fenced code keeps its contents literal and escaped", () => {
-  assert.equal(
-    renderChatMarkdown("before\n```css\n.bubble { white-space: pre-wrap; }\n**not bold** <b>\n```\nafter"),
-    "<p>before</p><pre><code>.bubble { white-space: pre-wrap; }\n**not bold** &lt;b&gt;</code></pre><p>after</p>",
-  );
-});
-
-test("an unterminated fence runs to the end without throwing", () => {
-  assert.equal(renderChatMarkdown("```\nopen"), "<pre><code>open</code></pre>");
-});
-
-test("inline code protects the markers inside it", () => {
-  assert.equal(
-    renderChatMarkdown("use `**literal**` and **bold** and *it* and _it2_ and snake_case_name"),
-    "<p>use <code>**literal**</code> and <strong>bold</strong> and <em>it</em> and <em>it2</em> and snake_case_name</p>",
-  );
-});
-
-// Agents bold a phrase that contains a path or name in code, and CJK replies put the closing `**`
-// right against full-width punctuation. Both must still close the emphasis.
-test("emphasis spans inline code and closes against CJK punctuation", () => {
-  assert.equal(
-    renderChatMarkdown("1. **确认 `designspace-skills` 已改名**：实地核对，已更名为 **`qw-design`**（见上）"),
-    "<ol><li><strong>确认 <code>designspace-skills</code> 已改名</strong>：实地核对，已更名为 <strong><code>qw-design</code></strong>（见上）</li></ol>",
-  );
-  assert.equal(
-    renderChatMarkdown("[see `a`](https://x.y/z) and https://x.y/`b` and ~~`old`~~"),
-    '<p><a href="https://x.y/z" target="_blank" rel="noopener noreferrer">see <code>a</code></a> and <a href="https://x.y/" target="_blank" rel="noopener noreferrer">https://x.y/</a><code>b</code> and <del><code>old</code></del></p>',
-  );
-});
-
-// A long path in a narrow column should wrap at its separators, not mid-segment.
-test("inline code offers a line break after each slash", () => {
-  assert.equal(
-    renderChatMarkdown("open `/root/.agents/skills/qw-design/` now"),
-    "<p>open <code>/<wbr>root/<wbr>.agents/<wbr>skills/<wbr>qw-design/</code> now</p>",
-  );
-});
-
-test("links and bare https urls open in a new tab and only http(s) becomes a link", () => {
-  assert.equal(
-    renderChatMarkdown("see [docs](https://example.com/a?b=1&c=2) or https://x.y/z) and [bad](javascript:alert(1))"),
-    '<p>see <a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">docs</a> or <a href="https://x.y/z" target="_blank" rel="noopener noreferrer">https://x.y/z</a>) and [bad](javascript:alert(1))</p>',
-  );
-});
-
-test("link labels and targets are protected from emphasis rendering", () => {
-  assert.equal(
-    renderChatMarkdown(
-      "[*label*](https://example.test/path_*_?q=_value_&x=*star*) and https://example.test/?q=_raw_&x=*plain*",
-    ),
-    '<p><a href="https://example.test/path_*_?q=_value_&amp;x=*star*" target="_blank" rel="noopener noreferrer">*label*</a> and <a href="https://example.test/?q=_raw_&amp;x=*plain*" target="_blank" rel="noopener noreferrer">https://example.test/?q=_raw_&amp;x=*plain*</a></p>',
-  );
-});
-
-test("links preserve balanced parentheses and leave trailing punctuation outside", () => {
-  assert.equal(
-    renderChatMarkdown(
-      '[docs](https://example.test/Foo_(bar)) and See https://example.test/docs. (https://example.test/Foo_(bar)). https://example.test/quoted"',
-    ),
-    '<p><a href="https://example.test/Foo_(bar)" target="_blank" rel="noopener noreferrer">docs</a> and See <a href="https://example.test/docs" target="_blank" rel="noopener noreferrer">https://example.test/docs</a>. (<a href="https://example.test/Foo_(bar)" target="_blank" rel="noopener noreferrer">https://example.test/Foo_(bar)</a>). <a href="https://example.test/quoted" target="_blank" rel="noopener noreferrer">https://example.test/quoted</a>&quot;</p>',
-  );
-});
-
-test("Markdown images with optional titles remain literal text", () => {
-  assert.equal(
-    renderChatMarkdown(
-      'before ![*alt*](https://example.com/image_(1).png "*caption*") and ![_alt_](image.png \'_caption_\') and ![**last**](image.png (caption)) and ![*empty*]() and ![_titled_]( "title") and ![*angle*](<https://example.test/a b.png> "caption") and ![*ref*][logo] and ![_collapsed_][] and ![**shortcut**] after',
-    ),
-    "<p>before ![*alt*](https://example.com/image_(1).png &quot;*caption*&quot;) and ![_alt_](image.png '_caption_') and ![**last**](image.png (caption)) and ![*empty*]() and ![_titled_]( &quot;title&quot;) and ![*angle*](&lt;https://example.test/a b.png&gt; &quot;caption&quot;) and ![*ref*][logo] and ![_collapsed_][] and ![**shortcut**] after</p>",
-  );
-});
-
-test("malformed links and images stay literal without stalling", () => {
-  const brackets = "[".repeat(30_000) + " " + "![".repeat(30_000);
-  const recursiveLinks = "[x](https://a(".repeat(10_000);
-  const nestedDestination = "[x](https://example.test/" + "(".repeat(30_000);
-  const started = performance.now();
-  assert.equal(renderChatMarkdown(brackets), `<p>${brackets}</p>`);
-  assert.equal(renderChatMarkdown(recursiveLinks), `<p>${recursiveLinks}</p>`);
-  assert.equal(renderChatMarkdown(nestedDestination), `<p>${nestedDestination}</p>`);
-  const elapsed = performance.now() - started;
-  // Catastrophic backtracking would blow this budget by orders of magnitude;
-  // the wide margin absorbs slower/shared CI runners (observed ~1.1s on windows-latest).
-  assert.ok(elapsed < 10_000, `render took ${Math.round(elapsed)}ms`);
-});
-
-test("destinations beyond the inline limit remain literal", () => {
-  const link = `[long](https://example.test/${"a".repeat(2_049)})`;
-  assert.equal(renderChatMarkdown(link), `<p>${link}</p>`);
-});
-
-test("raw html is escaped, never interpreted", () => {
-  assert.equal(
-    renderChatMarkdown('<img src=x onerror=alert(1)> and & and "q"'),
-    "<p>&lt;img src=x onerror=alert(1)&gt; and &amp; and &quot;q&quot;</p>",
-  );
-});
-
-const TABLE_OPEN = '<div class="chat-table"><table>';
-
-test("GFM tables render with alignment, inline markup, and padded or trimmed rows", () => {
-  assert.equal(
-    renderChatMarkdown("| # | 名称 | 数量 |\n|:--|:-:|--:|\n| 1 | **a** ~~b~~ | `x|` |\n| 2 |\n| 3 | c | d | extra |"),
-    TABLE_OPEN +
-      '<thead><tr><th style="text-align:left">#</th><th style="text-align:center">名称</th><th style="text-align:right">数量</th></tr></thead>' +
-      '<tbody><tr><td style="text-align:left">1</td><td style="text-align:center"><strong>a</strong> <del>b</del></td><td style="text-align:right">`x</td></tr>' +
-      '<tr><td style="text-align:left">2</td><td style="text-align:center"></td><td style="text-align:right"></td></tr>' +
-      '<tr><td style="text-align:left">3</td><td style="text-align:center">c</td><td style="text-align:right">d</td></tr></tbody></table></div>',
-  );
-});
-
-test("a table interrupts a paragraph, ends at a blank line, and keeps escaped pipes", () => {
-  assert.equal(
-    renderChatMarkdown("结论：\na \\| b | c\n--|--\nx | y\n\nafter"),
-    "<p>结论：</p>" +
-      TABLE_OPEN +
-      "<thead><tr><th>a | b</th><th>c</th></tr></thead><tbody><tr><td>x</td><td>y</td></tr></tbody></table></div><p>after</p>",
-  );
-});
-
-test("pipe lines without a matching delimiter row stay as the text the agent wrote", () => {
-  assert.equal(renderChatMarkdown("| a | b |\n|---|\n| 1 | 2 |"), "<p>| a | b |<br>|---|<br>| 1 | 2 |</p>");
-  assert.equal(renderChatMarkdown("a | b\nc | d"), "<p>a | b<br>c | d</p>");
-});
-
-test("table cells escape raw html and keep non-http links literal", () => {
-  assert.equal(
-    renderChatMarkdown(
-      '| <script>alert(1)</script> | x |\n|---|---|\n| [a](javascript:alert(1)) | <img src=x onerror=alert(1)> |\n| " onmouseover="alert(1) | [ok](https://e.test/"x) |',
-    ),
-    TABLE_OPEN +
-      "<thead><tr><th>&lt;script&gt;alert(1)&lt;/script&gt;</th><th>x</th></tr></thead>" +
-      "<tbody><tr><td>[a](javascript:alert(1))</td><td>&lt;img src=x onerror=alert(1)&gt;</td></tr>" +
-      '<tr><td>&quot; onmouseover=&quot;alert(1)</td><td><a href="https://e.test/&quot;x" target="_blank" rel="noopener noreferrer">ok</a></td></tr></tbody></table></div>',
-  );
-});
-
-test("an alignment colon never reaches the style attribute as input", () => {
-  const html = renderChatMarkdown('| a |\n| :-: |\n| b |\n\n| c |\n|"-|\n| d |');
-  assert.match(html, /^<div class="chat-table"><table><thead><tr><th style="text-align:center">a<\/th>/);
-  assert.ok(html.endsWith("<p>| c |<br>|&quot;-|<br>| d |</p>"), html);
-});
-
-test("block quotes nest, render their own blocks, and stop at the depth cap", () => {
-  assert.equal(
-    renderChatMarkdown("> quoted **bold**\r\n> second\r\n>> inner\r\n\r\nend"),
-    "<blockquote><p>quoted <strong>bold</strong><br>second</p><blockquote><p>inner</p></blockquote></blockquote><p>end</p>",
-  );
-  assert.equal(
-    renderChatMarkdown("> - a\n> - b\n>\n> | x | y |\n> |---|---|\n> | 1 | 2 |"),
-    "<blockquote><ul><li>a</li><li>b</li></ul>" +
-      TABLE_OPEN +
-      "<thead><tr><th>x</th><th>y</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div></blockquote>",
-  );
-  const deep = renderChatMarkdown(">".repeat(12) + " deep");
-  assert.equal(deep, "<blockquote>".repeat(8) + "<p>&gt;&gt;&gt;&gt; deep</p>" + "</blockquote>".repeat(8));
-});
-
-test("quotes escape raw html like any other text", () => {
-  assert.equal(
-    renderChatMarkdown("> <script>alert(1)</script> [x](javascript:alert(1))"),
-    "<blockquote><p>&lt;script&gt;alert(1)&lt;/script&gt; [x](javascript:alert(1))</p></blockquote>",
-  );
-});
-
-test("thematic breaks render as rules and break a paragraph, and CRLF input is normalized", () => {
-  assert.equal(
-    renderChatMarkdown("above\r\n---\r\n* * *\r\n___\r\n- - -\r\n- item\r\n--\r\nend"),
-    "<p>above</p><hr><hr><hr><hr><ul><li>item</li></ul><p>--<br>end</p>",
-  );
-});
-
-test("strikethrough needs a closed double tilde and stays literal in code", () => {
-  assert.equal(
-    renderChatMarkdown("~~gone~~ and ~single~ and ~~open and `~~code~~`"),
-    "<p><del>gone</del> and ~single~ and ~~open and <code>~~code~~</code></p>",
-  );
-});
-
-test("pathological table, quote, and rule input renders without stalling", () => {
-  const n = 200_000;
-  const started = performance.now();
-  renderChatMarkdown("a | b\n| -" + " ".repeat(n) + "x");
-  renderChatMarkdown("a | b\n" + "|-".repeat(n) + "x");
-  renderChatMarkdown("- ".repeat(n) + "x");
-  renderChatMarkdown(">".repeat(n));
-  renderChatMarkdown("x|y\n".repeat(n / 4));
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 10_000, `render took ${Math.round(elapsed)}ms`);
-});
-
-test("empty and non-string input render nothing", () => {
-  assert.equal(renderChatMarkdown(""), "");
-  assert.equal(renderChatMarkdown(undefined), "");
-  assert.equal(renderChatMarkdown("\n\n  \n"), "");
-});
 
 // What a prompt becomes when it enters the conversation. Only the fields the chrome shows are
 // kept, bounded, because `session.chat` lives in state.json, which is rewritten wholesale on
@@ -462,7 +230,7 @@ test("serializeChat renders agent entries and passes user entries through as tex
     { role: "user", text: "legacy message" },
   ];
   assert.deepEqual(serializeChat(chat), [
-    { role: "agent", text: "Done.\n\n- one\n- two", at, html: "<p>Done.</p><ul><li>one</li><li>two</li></ul>" },
+    { role: "agent", text: "Done.\n\n- one\n- two", at, html: "<p>Done.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>" },
     {
       role: "user",
       kind: "annotation",

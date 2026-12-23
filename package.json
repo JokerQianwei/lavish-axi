@@ -37,6 +37,8 @@
     "cross-spawn": "7.0.6",
     "daisyui": "^5.5.19",
     "express": "^5.2.1",
+    "markdown-it": "15.1.0",
+    "markdown-it-cjk-friendly": "3.0.0",
     "open": "^10.2.0",
     "parse5": "^8.0.1",
     "ws": "^8.21.3"

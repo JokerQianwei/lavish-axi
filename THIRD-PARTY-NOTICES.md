@@ -35,6 +35,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Bundled into `dist/cli.mjs` and `dist/server.mjs` (server-side Markdown rendering)
+
+| Package                             | License | Copyright                                       |
+| ----------------------------------- | ------- | ----------------------------------------------- |
+| `markdown-it` (15.1.0)              | MIT     | Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin |
+| `markdown-it-cjk-friendly` (3.0.0)  | MIT     | Copyright (c) 2024 Tatsunori Uchino             |
+| `get-east-asian-width` (transitive) | MIT     | Copyright (c) Sindre Sorhus                     |
+
 ## Fonts vendored into `dist/whiteboard/fonts/` (from `@excalidraw/excalidraw`)
 
 | Family          | License                                      |

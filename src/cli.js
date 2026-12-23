@@ -100,9 +100,9 @@ export const POLL_SEND_AND_END_RULE =
 export const POLL_AGENT_REPLY_RULE =
   "Keep the reply concise. Only when a longer reply is genuinely necessary, use Markdown structure - blank-line paragraphs, `- ` / `1. ` lists, `## ` headings - so it renders scannably instead of a wall of text, and pass that body with `--agent-reply-file <path>` (`-` reads stdin) so newlines survive quoting.";
 const POLL_AGENT_REPLY_HELP_POINTER =
-  "The Conversation panel's Markdown subset is in README's Feedback controls bullet.";
+  "The Conversation panel's Markdown rendering is in README's Feedback controls bullet.";
 const POLL_AGENT_REPLY_NEXT_POINTER =
-  "The Conversation panel's Markdown subset is in `lavish-axi poll --help` and README.";
+  "The Conversation panel's Markdown rendering is in `lavish-axi poll --help` and README.";
 const POLL_VALUE_FLAGS = ["--agent-reply", "--agent-reply-file", "--timeout-ms", "--owner"];
 const AGENT_REPLY_JSON_LIMIT_BYTES = 2 * 1024 * 1024;
 const AGENT_REPLY_JSON_ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({ agent_reply: "" }));

@@ -6816,14 +6816,14 @@ test("the live transcript carries rendered html for agent replies and never for 
     assert.deepEqual(
       chat.map(({ at: _at, ...entry }) => entry),
       [
-        { role: "agent", text: "Done.\n\n- one\n- two", html: "<p>Done.</p><ul><li>one</li><li>two</li></ul>" },
+        { role: "agent", text: "Done.\n\n- one\n- two", html: "<p>Done.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>" },
         { role: "user", kind: "message", text: "<b>keep</b>" },
       ],
     );
 
     // The page bootstraps the same transcript, so a reload renders structure without a live event.
     const page = await fetch(`${base}/session/${opened.key}`).then((response) => response.text());
-    assert.match(page, /"html":"\\u003cp\\u003eDone\.\\u003c\/p\\u003e\\u003cul\\u003e/);
+    assert.match(page, /"html":"\\u003cp\\u003eDone\.\\u003c\/p\\u003e\\n\\u003cul\\u003e/);
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });
