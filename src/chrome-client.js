@@ -835,6 +835,35 @@ function replaceExpiredThumbnail(event) {
 
 chatLog.addEventListener("error", replaceExpiredThumbnail, true);
 
+// Agent 回复里的代码块 Copy 与 file:// 文件徽章：点击复制到剪贴板，按钮短暂反馈后复原。
+function copyChatMarkdownControl(control) {
+  const isCode = control.classList.contains("chat-code-copy");
+  const copy = isCode
+    ? String(control.closest(".chat-code")?.querySelector("pre code")?.textContent || "")
+    : String(control.getAttribute("data-copy") || "");
+  if (!copy) return;
+  copyText(copy);
+  const original = control.getAttribute("data-copy-label") || control.textContent || "";
+  const label = /** @type {HTMLElement} */ (control.querySelector(".chat-file-ref-name")) || control;
+  if (!control.dataset.copyOriginal) control.dataset.copyOriginal = label.textContent || original;
+  control.classList.add("copied");
+  label.textContent = "Copied";
+  clearTimeout(Number(control.dataset.copyTimer || 0));
+  const timer = setTimeout(() => {
+    control.classList.remove("copied");
+    label.textContent = control.dataset.copyOriginal || original;
+    delete control.dataset.copyTimer;
+    delete control.dataset.copyOriginal;
+  }, 1500);
+  control.dataset.copyTimer = String(timer);
+}
+chatLog.addEventListener("click", (event) => {
+  const target = /** @type {Element | null} */ (event.target);
+  const control = /** @type {HTMLElement | null} */ (target?.closest?.(".chat-code-copy, .chat-file-ref") || null);
+  if (!control || !chatLog.contains(control) || control.classList.contains("copied")) return;
+  copyChatMarkdownControl(control);
+});
+
 const UNSENT_OWNERSHIP_COPY =
   "Unsent answers stay in the tab or window where you entered them; taking over in another window does not bring them along.";
 const DEFAULT_SEND_HINT = "Nothing queued in this tab. " + UNSENT_OWNERSHIP_COPY;

@@ -8575,6 +8575,48 @@ test("an agent reply renders the server's html and a text-only reply stays escap
   );
 });
 
+test("agent markdown copy controls write their payload and report Copied briefly", async () => {
+  const chrome = await createChromeHarness();
+  const label = {
+    textContent: "lure_asset_api.go:L658",
+    closest: () => null,
+  };
+  const badge = {
+    className: "chat-file-ref chat-file-ref-name",
+    dataset: {},
+    classList: {
+      values: new Set(),
+      add(name) {
+        this.values.add(name);
+      },
+      remove(name) {
+        this.values.delete(name);
+      },
+      contains(name) {
+        return this.values.has(name);
+      },
+    },
+    getAttribute(name) {
+      if (name === "data-copy") return "file:///root/a/b/lure_asset_api.go#L658";
+      if (name === "data-copy-label") return "lure_asset_api.go:L658";
+      return null;
+    },
+    querySelector(selector) {
+      return selector === ".chat-file-ref-name" ? label : null;
+    },
+  };
+  badge.closest = (selector) => (selector === ".chat-code-copy, .chat-file-ref" ? badge : null);
+  badge.parentElement = chrome.element("chatLog");
+  chrome.element("chatLog").dispatch("click", { target: badge });
+  await flushPromises();
+  assert.deepEqual(chrome.clipboardWrites, ["file:///root/a/b/lure_asset_api.go#L658"]);
+  assert.equal(label.textContent, "Copied");
+  assert.equal(badge.classList.contains("copied"), true);
+  chrome.runTimers(1500);
+  assert.equal(label.textContent, "lure_asset_api.go:L658");
+  assert.equal(badge.classList.contains("copied"), false);
+});
+
 test("an unavailable transcript image becomes an explicit expired placeholder", async () => {
   const chrome = await createChromeHarness();
   const bubble = chrome.element("history-bubble");

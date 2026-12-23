@@ -42,7 +42,7 @@ function chromeSessionData(html) {
 }
 
 function assertStructuredAgentHtml(html) {
-  assert.match(html, /<p class="chat-h">What changed<\/p>/);
+  assert.match(html, /<h2>What changed<\/h2>/);
   assert.match(html, /<ul>/);
   assert.match(html, /<li>/);
   assert.match(html, /<ol>/);
