@@ -1642,6 +1642,8 @@ export async function serve({
     }
   });
 
+  app.use("/katex", express.static(fileURLToPath(new URL("../dist/katex", import.meta.url))));
+
   // 只服务外壳 chrome.css 声明的这一个字体文件，不按路径参数解析，避免成为任意文件读取入口。
   app.get("/fonts/Geist-Variable.woff2", (_req, res, next) => {
     res.sendFile(chromeFontFile, { maxAge: CHROME_FONT_MAX_AGE_MS, dotfiles: "allow" }, (error) => {
@@ -3135,6 +3137,7 @@ export function createChromeHtml(
 <title>${escapeHtml(title)}</title>
 ${faviconTag}
 <script>${CHROME_THEME_BOOT_JS}</script>
+<link rel="stylesheet" href="/katex/katex.min.css">
 <link rel="stylesheet" href="/chrome.css">
 </head>
 <body class="${bodyClass}">

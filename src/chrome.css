@@ -1236,6 +1236,7 @@ body.lavish {
 .composer-draft,
 .chat-attachments,
 .chat-quotes,
+.chat-md .katex-display,
 .chat-md .chat-table,
 .chat-md .chat-code pre {
   scrollbar-width: thin;
@@ -1535,7 +1536,7 @@ body.lavish {
   font-weight: var(--w-semi);
   font-variant-numeric: tabular-nums;
 }
-/* src/chat-markdown.js 输出的正文。长词在段内折行，表格和代码块各自横向滚动。 */
+/* src/chat-markdown.js 输出的正文。长词在段内折行，公式、表格和代码块各自横向滚动。 */
 .chat-md {
   min-width: 0;
   font-size: var(--text-base);
@@ -1675,6 +1676,7 @@ body.lavish {
   border-radius: 0;
 }
 /* 只让内容区域滚动，复制按钮留在原位。 */
+.chat-md .katex-display,
 .chat-md .chat-table,
 .chat-md .chat-code pre {
   max-width: 100%;

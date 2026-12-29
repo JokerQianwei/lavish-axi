@@ -37,11 +37,17 @@ SOFTWARE.
 
 ## Bundled into `dist/cli.mjs` and `dist/server.mjs` (server-side Markdown rendering)
 
-| Package                             | License | Copyright                                       |
-| ----------------------------------- | ------- | ----------------------------------------------- |
-| `markdown-it` (15.1.0)              | MIT     | Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin |
-| `markdown-it-cjk-friendly` (3.0.0)  | MIT     | Copyright (c) 2024 Tatsunori Uchino             |
-| `get-east-asian-width` (transitive) | MIT     | Copyright (c) Sindre Sorhus                     |
+| Package                             | License | Copyright                                            |
+| ----------------------------------- | ------- | ---------------------------------------------------- |
+| `markdown-it` (15.1.0)              | MIT     | Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin      |
+| `markdown-it-cjk-friendly` (3.0.0)  | MIT     | Copyright (c) 2024 Tatsunori Uchino                  |
+| `get-east-asian-width` (transitive) | MIT     | Copyright (c) Sindre Sorhus                          |
+| `@mdit/plugin-tex` (1.3.0)          | MIT     | Copyright (c) 2016 Waylon Flinn, 2022–present MrHope |
+| `@mdit/helper` (transitive)         | MIT     | Copyright (c) 2024–present MrHope                    |
+
+## Chat math styles and fonts in `dist/katex/`
+
+KaTeX (0.19.1), copyright (c) 2013–2020 Khan Academy and other contributors. The MIT license ships with the stylesheet and fonts as `dist/katex/LICENSE`.
 
 ## Fonts vendored into `dist/whiteboard/fonts/` (from `@excalidraw/excalidraw`)
 

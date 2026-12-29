@@ -36,6 +36,53 @@ test("escaped text, entities, code and literal images never turn into line break
   assert.match(html, /<pre><code class="language-html">a&lt;br&gt;b&lt;br\/&gt;c&lt;br \/&gt;d<\/code><\/pre>/);
 });
 
+test("KaTeX renders inline math next to Chinese text, inside bold and in table cells", () => {
+  const html = renderChatMarkdown(String.raw`训练块长 $K_{\text{train}}$ 与推理步长 $K_{\text{sample}}$
+证出$[4,12]$宽平稳高原。用细块 $K_{\text{sample}}=2$、MCTS 用粗块 $8$。
+**加粗里含 $K_{\text{train}}$**
+
+| 步长 | 长度 |
+| --- | --- |
+| $8$ | \(K_{\text{train}}\) |`);
+  assert.equal(html.match(/class="katex"/g)?.length, 8);
+  assert.match(html, /<strong>加粗里含 <span class="katex">/);
+  assert.equal(html.match(/<td><span class="katex">/g)?.length, 2);
+  assert.doesNotMatch(html, /\$|katex-error/);
+});
+
+test("both LaTeX display delimiters render single and multiline equations", () => {
+  const html = renderChatMarkdown(String.raw`$$
+\sum_{i=1}^n \frac{1}{i}
+$$
+
+\[E=mc^2\]`);
+  assert.equal(html.match(/class="katex-display"/g)?.length, 2);
+  assert.doesNotMatch(html, /katex-error/);
+});
+
+test("currency, escaped dollars and code stay literal", () => {
+  for (const text of ["$100", "50$", "Pay $100 or $50", String.raw`\$8\$`]) {
+    assert.equal(renderChatMarkdown(text), `<p>${text.replaceAll("\\", "")}</p>`);
+  }
+  const html = renderChatMarkdown("`$x$`\n\n```math\n$$x$$\n```");
+  assert.match(html, /<code>\$x\$<\/code>/);
+  assert.match(html, /<code class="language-math">\$\$x\$\$<\/code>/);
+});
+
+test("invalid math falls back locally and untrusted TeX cannot create HTML, links or images", () => {
+  const html = renderChatMarkdown(String.raw`$\frac{<img src=x>}{$
+$\htmlClass{injected}{x}$ $\href{javascript:alert(1)}{x}$ $\includegraphics{https://example.org/a.png}$
+**after** $x$`);
+  assert.match(html, /class="katex-error"/);
+  assert.match(html, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(html, /<(?:a|img|script)\b|class="injected"|href=/i);
+  assert.match(html, /<strong>after<\/strong> <span class="katex">/);
+
+  const deep = renderChatMarkdown("$" + "{".repeat(5000) + "<img>$ **still here**");
+  assert.match(deep, /&lt;img&gt;/);
+  assert.match(deep, /<strong>still here<\/strong>/);
+});
+
 test("headings render as real heading levels", () => {
   assert.equal(
     renderChatMarkdown("# Title\n### Sub ##\n## C#\ntext"),

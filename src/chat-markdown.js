@@ -4,6 +4,8 @@
 // 其余协议（javascript:/data:/相对路径等）不放行成链接，保持原文。
 // 输出只由这个模块产生，chrome 里只把 Agent 条目的这段 html 写进 DOM。
 
+import { tex } from "@mdit/plugin-tex";
+import { renderToString } from "katex";
 import MarkdownIt from "markdown-it";
 import markdownItCjkFriendly from "markdown-it-cjk-friendly";
 
@@ -198,6 +200,17 @@ function createChatMarkdown() {
   });
   // 中文标点紧贴 `**` / `~~` 时也能闭合强调（CommonMark 默认把全角标点当标点，会判成打不开）。
   md.use(markdownItCjkFriendly);
+  md.use(tex, {
+    delimiters: "all",
+    render(content, displayMode) {
+      try {
+        return renderToString(content, { displayMode, trust: false, throwOnError: false, maxSize: 20 });
+      } catch {
+        // throwOnError 只处理语法错误；嵌套过深等异常也只降级当前公式。
+        return md.utils.escapeHtml(content);
+      }
+    },
+  });
   // 原生解析器超过深度上限会丢弃余下的行。仅接管超限的容器，退回外层后继续正常解析。
   const tokenize = md.block.tokenize.bind(md.block);
   md.block.tokenize = (state, startLine, endLine) => {
