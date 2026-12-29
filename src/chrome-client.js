@@ -1071,8 +1071,18 @@ function refreshUnseenReceipts() {
 }
 
 // 离结尾两行以内时跟随新消息。向上读历史时，不让新回复或工作状态抢走阅读位置。
-function followingChat() {
-  return !panelScroll.clientHeight || panelScroll.scrollHeight - panelScroll.clientHeight - panelScroll.scrollTop <= 48;
+function followingChat(height = panelScroll.clientHeight) {
+  return !height || panelScroll.scrollHeight - height - panelScroll.scrollTop <= 48;
+}
+
+// 输入区增高会缩小聊天视口。用变化前的高度判断用户是否仍在跟随，避免把缩小量当成上翻距离。
+if (window.ResizeObserver) {
+  let previousHeight = panelScroll.clientHeight;
+  new window.ResizeObserver(() => {
+    const height = panelScroll.clientHeight;
+    if (height && height < previousHeight && followingChat(previousHeight)) scrollPanelToBottom();
+    previousHeight = height;
+  }).observe(panelScroll);
 }
 
 function renderChatEntry(entry, existing = null) {

@@ -369,6 +369,19 @@ test(
         assert.equal(g.chat.inert, false);
         assert.equal(g.frame.right, g.panel.left, "artifact and panel sit side by side");
         assertChatLayout();
+        const gap = `() => {
+          const p = document.getElementById("panelScroll");
+          return p.scrollHeight - p.scrollTop - p.clientHeight;
+        }`;
+        evaluate("() => { document.getElementById('panelScroll').scrollTop = 1e6; return true; }");
+        populateComposer();
+        assert.ok(g.chat.visible - geometry().chat.visible > 48);
+        assert.ok(evaluate(gap) <= 1, "adding attachments keeps the conversation at the bottom");
+        evaluate("() => { document.getElementById('panelScroll').scrollTop = 100; return true; }");
+        evaluate("() => { document.getElementById('chatAttachments').replaceChildren(); return true; }");
+        wait(300);
+        populateComposer();
+        assert.equal(evaluate("() => document.getElementById('panelScroll').scrollTop"), 100);
       }
     } finally {
       run(process.execPath, ["bin/lavish-axi.js", "stop", "--port", String(port)], lavishEnv, 15_000);
