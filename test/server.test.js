@@ -796,7 +796,7 @@ test("deeply nested block quotes stop adding indentation so their text stays in 
   assert.match(css, /\.chat-md blockquote blockquote\{[^}]*padding:0 0 0 10px/);
   assert.match(css, /\.chat-md blockquote blockquote\{[^}]*border:0/);
   assert.match(css, /\.chat-md blockquote blockquote blockquote blockquote\{padding-left:0;?\}/);
-  assert.match(css, /\.chat-md li ul ul ul ul[^{]*\{padding-left:0;?\}/);
+  assert.match(css, /\.chat-md li li li li >:is\(ul,ol\)\{padding-left:0;?\}/);
 });
 
 test("chrome declares the Lavish design-system tokens", async () => {
@@ -1052,6 +1052,7 @@ test("chrome includes a chat-like prompt composer and agent reply listener", asy
   assert.match(css, /\.chat:empty::before\{/);
   assert.match(css, /Agent hasn't sent a message yet/);
   assert.match(html, /id="chatInput"/);
+  assert.match(html, /<textarea id="chatInput"[^>]*aria-label="Message for the agent"[^>]*Shift\+Enter/);
   assert.match(js, /agent-reply/);
 });
 
@@ -1099,8 +1100,12 @@ test("composer offers two always-visible top-level send actions", async () => {
   assert.match(html, /class="button button-danger" id="sendAndEnd"[^<]*>.*Send &amp; End</);
   assert.match(
     html,
-    /<div class="send-hint" id="sendHint" hidden>Nothing queued in this tab\. Unsent answers stay in the tab or window where you entered them; taking over in another window does not bring them along\.<\/div><div class="actions" id="sendActions"><button class="button button-danger" id="sendAndEnd" type="button">.*<button class="button" id="send">Send to Agent<\/button><\/div>/,
+    /<div class="send-hint" id="sendHint" hidden>Nothing queued in this tab\. Unsent answers stay in the tab or window where you entered them; taking over in another window does not bring them along\.<\/div>/,
   );
+  const actions = html.match(/<div class="actions" id="sendActions">([\s\S]*?)<\/div>/)?.[1] || "";
+  assert.match(actions, /id="chatAttach"[^>]*aria-label="Attach images"/);
+  assert.match(actions, /id="sendAndEnd" type="button">.*Send &amp; End/);
+  assert.match(actions, /<button class="button" id="send">Send to Agent<\/button>/);
   assert.doesNotMatch(html, /id="sendCaret"/);
   assert.doesNotMatch(html, /id="sendMenu"/);
   assert.doesNotMatch(html, /id="sendFromMenu"/);
@@ -6809,13 +6814,13 @@ test("the live transcript carries rendered html for agent replies and never for 
     await fetch(`${base}/api/${opened.key}/agent-reply`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "Done.\n\n- one\n- two" }),
+      body: JSON.stringify({ text: "Done.\n\n- one<br>two\n- three" }),
     });
     await fetch(`${base}/api/${opened.key}/prompts`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: base },
       body: JSON.stringify({
-        prompts: [{ uid: "", prompt: "<b>keep</b>", selector: "", tag: "message", text: "Freeform message" }],
+        prompts: [{ uid: "", prompt: "<b>keep</b><br>", selector: "", tag: "message", text: "Freeform message" }],
       }),
     });
 
@@ -6825,14 +6830,19 @@ test("the live transcript carries rendered html for agent replies and never for 
     assert.deepEqual(
       chat.map(({ at: _at, ...entry }) => entry),
       [
-        { role: "agent", text: "Done.\n\n- one\n- two", html: "<p>Done.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>" },
-        { role: "user", kind: "message", text: "<b>keep</b>" },
+        {
+          role: "agent",
+          text: "Done.\n\n- one<br>two\n- three",
+          html: "<p>Done.</p>\n<ul>\n<li>one<br>\ntwo</li>\n<li>three</li>\n</ul>",
+        },
+        { role: "user", kind: "message", text: "<b>keep</b><br>" },
       ],
     );
 
     // The page bootstraps the same transcript, so a reload renders structure without a live event.
     const page = await fetch(`${base}/session/${opened.key}`).then((response) => response.text());
     assert.match(page, /"html":"\\u003cp\\u003eDone\.\\u003c\/p\\u003e\\n\\u003cul\\u003e/);
+    assert.deepEqual(chromeSessionData(page).initialChat, chat);
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });

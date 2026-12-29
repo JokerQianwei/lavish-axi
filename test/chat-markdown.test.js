@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
+import { parseFragment } from "parse5";
 
 import { fileBadgeName, renderChatMarkdown } from "../src/chat-markdown.js";
 
@@ -14,6 +15,25 @@ test("paragraphs split on blank lines with GFM line breaks", () => {
     "<p>first line<br>\nsecond line</p>\n<p>next paragraph</p>",
   );
   assert.equal(renderChatMarkdown("hard  \nbreak"), "<p>hard<br>\nbreak</p>");
+});
+
+test("bare br tags use Markdown hard breaks in prose, emphasis, links, and quotes", () => {
+  assert.equal(
+    renderChatMarkdown("第一行<br>**第二行<br/>第三行**<br />[文档<br>详情](https://example.org)\n\n> A<BR>B"),
+    '<p>第一行<br>\n<strong>第二行<br>\n第三行</strong><br>\n<a href="https://example.org" target="_blank" rel="noopener noreferrer">文档<br>\n详情</a></p>\n' +
+      "<blockquote>\n<p>A<br>\nB</p>\n</blockquote>",
+  );
+});
+
+test("escaped text, entities, code and literal images never turn into line breaks", () => {
+  assert.equal(
+    renderChatMarkdown("\\<br> &lt;br/&gt; `<br>` ![a<br>b](image.png)"),
+    "<p>&lt;br&gt; &lt;br/&gt; <code>&lt;br&gt;</code> ![a&lt;br&gt;b](image.png)</p>",
+  );
+  const html = renderChatMarkdown("1. **检查**\n   - 预览<br>原文\n\n     ```html\n     a<br>b<br/>c<br />d\n     ```");
+  assert.match(html, /<ol>\s*<li><strong>检查<\/strong>\s*<ul>\s*<li>\s*<p>预览<br>\s*原文<\/p>/);
+  assert.match(html, /<span class="chat-code-lang">html<\/span>.*aria-label="Copy code"/);
+  assert.match(html, /<pre><code class="language-html">a&lt;br&gt;b&lt;br\/&gt;c&lt;br \/&gt;d<\/code><\/pre>/);
 });
 
 test("headings render as real heading levels", () => {
@@ -171,6 +191,56 @@ test("markdown images stay literal text and never load external resources", () =
 });
 
 const TABLE_OPEN = '<div class="chat-table"><table>';
+
+test("a wide GFM table keeps one scroll wrapper and all three forms of br in cells", () => {
+  const path = "packages/web/src/components/conversation/markdown/blocks/CodeBlockRenderer.tsx";
+  const html = renderChatMarkdown(
+    "| 模块 | 文件 | 说明<br>状态 |\n| --- | --- | --- |\n| 代码 | `" + path + "` | 一<br>二<br/>三<br />四 |",
+  );
+  assert.ok(html.startsWith(TABLE_OPEN));
+  assert.ok(html.endsWith("</table></div>"));
+  assert.match(html, /<th>说明<br>\s*状态<\/th>/);
+  assert.match(html, /<td>一<br>\s*二<br>\s*三<br>\s*四<\/td>/);
+  assert.ok(html.replaceAll("<wbr>", "").includes("<td><code>" + path + "</code></td>"));
+  assert.doesNotMatch(html, /&lt;br/i);
+});
+
+test("br accepts no attributes and does not enable any other raw HTML or unsafe links", () => {
+  const html = renderChatMarkdown(
+    [
+      '<br onerror="alert(1)"><br/><br style="color:red"><br/onclick=x><bravo>',
+      "<script>alert(1)</script><style>body{display:none}</style><iframe src=x></iframe>",
+      "| 安全 | 内容 |\n|---|---|\n| <img src=x onerror=alert(1)> | <br onmouseover=x> |",
+      "[x](javascript:alert(1)) [y](data:text/html,hi) [z](java&#x73;cript:alert(1))",
+      '[ok](https://example.org "a<br>b")',
+    ].join("\n\n"),
+  );
+  const tags = [];
+  function inspect(node) {
+    if (node.tagName) {
+      tags.push(node.tagName);
+      assert.ok(node.attrs.every(({ name }) => !name.startsWith("on")));
+      if (node.tagName === "br") assert.deepEqual(node.attrs, []);
+      if (node.tagName === "a") {
+        const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
+        assert.deepEqual(attrs, {
+          href: "https://example.org",
+          title: "a<br>b",
+          target: "_blank",
+          rel: "noopener noreferrer",
+        });
+      }
+    }
+    node.childNodes?.forEach(inspect);
+  }
+  inspect(parseFragment(html));
+  assert.deepEqual(
+    tags.filter((name) => ["br", "a", "script", "style", "iframe", "img"].includes(name)),
+    ["br", "a"],
+  );
+  assert.match(html, /&lt;br onerror=/);
+  assert.match(html, /&lt;bravo&gt;/);
+});
 
 test("GFM tables render with alignment, inline markup, and inline HTML escaped", () => {
   assert.equal(
