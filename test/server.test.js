@@ -3640,6 +3640,27 @@ test("the fixed Geist WOFF2 route serves the font and supports revalidation", as
   }
 });
 
+test("the KaTeX stylesheet resolves all its fonts on the review server", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lavish-serve-"));
+  const server = await serve({ port: 0, stateFile: path.join(dir, "state.json"), version: "9.9.9-test" });
+  try {
+    const css = await fetch(`http://127.0.0.1:${server.port}/katex/katex.min.css`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get("content-type"), /text\/css/);
+    const fonts = Array.from((await css.text()).matchAll(/url\(["']?([^"')]+)["']?\)/g), (match) => match[1]);
+    assert.ok(fonts.length > 0);
+    for (const font of fonts) {
+      assert.match(font, /^fonts\/KaTeX_/);
+      const res = await fetch(new URL(font, css.url), { method: "HEAD" });
+      assert.equal(res.status, 200, font);
+      assert.match(res.headers.get("content-type"), /^font\//);
+    }
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("/design serves local Tailwind and DaisyUI artifact assets", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "lavish-serve-"));
   const server = await serve({ port: 0, stateFile: path.join(dir, "state.json"), version: "9.9.9-test" });

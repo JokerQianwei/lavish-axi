@@ -47,6 +47,10 @@ await chmod("dist/server.mjs", 0o755);
 
 await copyFile("src/chrome-client.js", "dist/chrome-client.js");
 await copyFile("src/chrome.css", "dist/chrome.css");
+// 保持 KaTeX 样式表与字体的相对路径，离线安装也不依赖 node_modules 的目录结构。
+await cp("node_modules/katex/dist/fonts", "dist/katex/fonts", { recursive: true });
+await copyFile("node_modules/katex/dist/katex.min.css", "dist/katex/katex.min.css");
+await copyFile("node_modules/katex/LICENSE", "dist/katex/LICENSE");
 // 外壳字体与其 OFL 许可证一起分发（OFL 要求许可证随字体文件附带）。
 await mkdir("dist/fonts", { recursive: true });
 await copyFile("src/fonts/Geist-Variable.woff2", "dist/fonts/Geist-Variable.woff2");
