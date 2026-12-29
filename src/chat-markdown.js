@@ -156,7 +156,7 @@ function rewriteLinks(state) {
         labelKey !== normalizeLabel(baseName) &&
         labelKey !== normalizeLabel(name) &&
         labelKey !== normalizeLabel(href);
-      if (keepLabel) {
+      if (keepLabel || inner.some((child) => child.type === "math_inline")) {
         out.push(...inner);
         const gap = new state.Token("text", "", 0);
         gap.content = " ";
@@ -191,6 +191,44 @@ function taskListMarks(state) {
   }
 }
 
+// TeX 插件会向后查找结束符。用 Markdown 自己的反引号规则确定边界，避免把代码里的 $ 当成金额的闭合符。
+function boundMathByCode(md) {
+  const { ruler, State } = md.inline;
+  // getRules() 不保留名称；按插件注册名取原规则，再用 at() 包装。
+  const rule = (name) => ruler.__rules__.find((entry) => entry.name === name).fn;
+  const backticks = rule("backticks");
+  const escape = rule("escape");
+
+  function nextCode(state) {
+    if (!state.src.includes("`")) return state.src.length;
+    // 用独立状态向前探查，复用 Markdown 的转义规则和反引号缓存。
+    const probe = (state.chatCodeProbe ??= new State(state.src, md, state.env, []));
+    probe.pos = state.pos;
+    while (probe.pos < probe.posMax) {
+      const start = probe.pos;
+      if (escape(probe, true)) continue;
+      if (!backticks(probe, false)) probe.pos++;
+      else if (probe.tokens.pop()?.type === "code_inline") return start;
+    }
+    return probe.posMax;
+  }
+
+  for (const name of ["math_inline_dollar", "math_inline_bracket"]) {
+    const math = rule(name);
+    ruler.at(name, (state, silent) => {
+      if (silent || !"$\\".includes(state.src[state.pos])) return false;
+      if ((state.chatCodeStart ?? -1) <= state.pos) state.chatCodeStart = nextCode(state);
+      const max = state.posMax;
+      state.posMax = Math.min(max, state.chatCodeStart);
+      try {
+        return math(state, silent);
+      } finally {
+        state.posMax = max;
+      }
+    });
+  }
+}
+
 function createChatMarkdown() {
   const md = new MarkdownIt({
     html: false,
@@ -211,6 +249,7 @@ function createChatMarkdown() {
       }
     },
   });
+  boundMathByCode(md);
   // 原生解析器超过深度上限会丢弃余下的行。仅接管超限的容器，退回外层后继续正常解析。
   const tokenize = md.block.tokenize.bind(md.block);
   md.block.tokenize = (state, startLine, endLine) => {

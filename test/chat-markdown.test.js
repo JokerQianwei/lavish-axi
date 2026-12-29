@@ -69,6 +69,26 @@ test("currency, escaped dollars and code stay literal", () => {
   assert.match(html, /<code class="language-math">\$\$x\$\$<\/code>/);
 });
 
+test("inline math cannot consume the start of a Markdown code span", () => {
+  assert.equal(renderChatMarkdown("预算 $100，模板 `${amount}`。"), "<p>预算 $100，模板 <code>${amount}</code>。</p>");
+  const mixed = renderChatMarkdown("**预算 $100，模板 ```${amount}```**，步长 $8$。");
+  assert.match(mixed, /<strong>预算 \$100，模板 <code>\$\{amount\}<\/code><\/strong>，步长 <span class="katex">/);
+  assert.equal(renderChatMarkdown("预算 $100，代码 `x`，余额 50$"), "<p>预算 $100，代码 <code>x</code>，余额 50$</p>");
+  assert.equal(renderChatMarkdown("示例 \\(文字 `\\)`"), "<p>示例 (文字 <code>\\)</code></p>");
+  assert.match(
+    renderChatMarkdown("$x$，\\` 预算 $100，模板 `${amount}`。"),
+    /` 预算 \$100，模板 <code>\$\{amount\}<\/code>/,
+  );
+});
+
+test("file badges keep formula labels even when the plain text repeats the filename", () => {
+  for (const label of [String.raw`$K_{\text{train}}$`, "train.py $x$"]) {
+    const html = renderChatMarkdown(`[${label}](file:///src/train.py#L42)`);
+    assert.match(html, /class="katex".*<button type="button" class="chat-file-ref".*>train\.py:L42<\/span>/);
+    assert.match(html, /data-copy="file:\/\/\/src\/train\.py#L42"/);
+  }
+});
+
 test("invalid math falls back locally and untrusted TeX cannot create HTML, links or images", () => {
   const html = renderChatMarkdown(String.raw`$\frac{<img src=x>}{$
 $\htmlClass{injected}{x}$ $\href{javascript:alert(1)}{x}$ $\includegraphics{https://example.org/a.png}$
