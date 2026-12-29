@@ -52,12 +52,24 @@ const ARTIFACT = `<!doctype html>
 </body></html>`;
 
 // Enough replies to make the chat log taller than any phone's sheet can show at once.
+const FILE_PATH = "packages/web/src/components/conversation/markdown/blocks/CodeBlockRenderer.tsx";
 const REPLIES = [
   "Here is the first draft of the checkout redesign plan. I collapsed the three steps into one page.",
   "I also added an open-questions card at the bottom. Let me know whether guest checkout stays in scope.",
   "Updated the review table with real line items so the totals read correctly.",
   "The payment step now uses hosted fields so PCI scope stays small.",
   "Address lookup falls back to manual entry when the postcode service is down.",
+  [
+    "Review<br>changes",
+    "",
+    "| Module | Details | Path |",
+    "| --- | --- | --- |",
+    "| Checkout | A<br>B<br/>C<br />D | `" + FILE_PATH + "` |",
+    "",
+    "```js",
+    'const path = "' + FILE_PATH + '";',
+    "```",
+  ].join("\n"),
 ];
 
 const GEOMETRY = `() => {
@@ -83,6 +95,7 @@ const GEOMETRY = `() => {
       content: document.getElementById("chatAttachments").scrollHeight,
     },
     actions: rect(document.getElementById("sendActions")),
+    attach: rect(document.getElementById("chatAttach")),
     send: rect(document.getElementById("send")),
     sendAndEnd: rect(document.getElementById("sendAndEnd")),
     textarea: rect(document.getElementById("chatInput")),
@@ -143,6 +156,37 @@ test(
       return evaluate(GEOMETRY);
     }
 
+    function assertChatLayout() {
+      const result = evaluate(`() => {
+        const panel = document.getElementById("panelScroll");
+        const table = panel.querySelector(".chat-table");
+        const code = table.querySelector("td code");
+        const pre = panel.querySelector(".chat-code pre");
+        table.scrollLeft = table.scrollWidth;
+        pre.scrollLeft = pre.scrollWidth;
+        const cell = code.closest("td").getBoundingClientRect();
+        return JSON.stringify({
+          br: panel.querySelectorAll(".chat-md br").length,
+          cellBreaks: table.querySelectorAll("td br").length,
+          literalBreaks: panel.innerText.includes("<br"),
+          path: code.textContent,
+          lines: Math.ceil(code.getBoundingClientRect().height / parseFloat(getComputedStyle(code).lineHeight)),
+          pathVisible: cell.left >= table.getBoundingClientRect().left && cell.width <= table.clientWidth + 1,
+          tableScroll: table.scrollLeft,
+          codeScroll: pre.scrollLeft,
+          overflows: panel.scrollWidth > panel.clientWidth
+        });
+      }`);
+      assert.equal(result.br, 4);
+      assert.equal(result.cellBreaks, 3);
+      assert.equal(result.literalBreaks, false);
+      assert.equal(result.path, FILE_PATH);
+      assert.ok(result.pathVisible, "the whole path column fits when scrolled to the right edge");
+      assert.ok(result.lines <= 2, "paths wrap at readable lengths");
+      assert.ok(result.tableScroll > 0 && result.codeScroll > 0, "wide content scrolls inside its own block");
+      assert.equal(result.overflows, false);
+    }
+
     // Everything the user can reach in the sheet sits inside the viewport, and the log scrolls
     // inside the sheet rather than being cut off by it.
     function assertSheetUsable(g) {
@@ -152,6 +196,7 @@ test(
       assert.equal(g.panel.bottom, g.viewport.height, "sheet reaches the bottom edge");
       assert.equal(g.composer.bottom, g.viewport.height, "composer ends at the viewport edge");
       for (const [name, r] of [
+        ["attach", g.attach],
         ["send", g.send],
         ["sendAndEnd", g.sendAndEnd],
         ["textarea", g.textarea],
@@ -191,6 +236,7 @@ test(
       assert.ok(g.composer.bottom <= g.viewport.height, `composer stays in viewport: ${JSON.stringify(g.composer)}`);
       for (const [name, rect] of [
         ["actions", g.actions],
+        ["attach", g.attach],
         ["send", g.send],
         ["sendAndEnd", g.sendAndEnd],
       ]) {
@@ -249,6 +295,7 @@ test(
       evaluate('() => { document.getElementById("panelHead").click(); return "ok"; }');
       wait(500);
       assertSheetUsable(geometry());
+      assertChatLayout();
 
       // The scrim lowers it again and the artifact is back to full height.
       evaluate('() => { document.getElementById("panelScrim").click(); return "ok"; }');
@@ -284,7 +331,9 @@ test(
       assert.equal(g.panel.bottom, 240);
       assert.equal(g.composer.bottom, 240);
       assert.ok(g.chat.visible >= 0);
+      assert.ok(g.attachments.visible > 0, "the keyboard does not collapse the attachment list to zero height");
       for (const [name, rect] of [
+        ["attach", g.attach],
         ["send", g.send],
         ["sendAndEnd", g.sendAndEnd],
       ]) {
@@ -308,16 +357,32 @@ test(
       assertPopulatedComposerUsable(g);
 
       // ---- Desktop: a side panel, never a sheet ----
-      emulate("1440x1000x1");
-      open(url, 3000);
-      g = geometry();
-      assert.equal(g.open, false);
-      assert.notEqual(g.panelPosition, "fixed");
-      assert.equal(g.panel.top, 56);
-      assert.equal(g.panel.bottom, g.viewport.height);
-      assert.equal(g.panel.right - g.panel.left, 360, "desktop panel keeps its width");
-      assert.equal(g.chat.inert, false);
-      assert.equal(g.frame.right, g.panel.left, "artifact and panel sit side by side");
+      for (const viewport of ["1440x900x1", "1280x800x1"]) {
+        emulate(viewport);
+        open(url, 3000);
+        g = geometry();
+        assert.equal(g.open, false);
+        assert.notEqual(g.panelPosition, "fixed");
+        assert.equal(g.panel.top, 56);
+        assert.equal(g.panel.bottom, g.viewport.height);
+        assert.equal(g.panel.right - g.panel.left, 440, "desktop panel keeps its width");
+        assert.equal(g.chat.inert, false);
+        assert.equal(g.frame.right, g.panel.left, "artifact and panel sit side by side");
+        assertChatLayout();
+        const gap = `() => {
+          const p = document.getElementById("panelScroll");
+          return p.scrollHeight - p.scrollTop - p.clientHeight;
+        }`;
+        evaluate("() => { document.getElementById('panelScroll').scrollTop = 1e6; return true; }");
+        populateComposer();
+        assert.ok(g.chat.visible - geometry().chat.visible > 48);
+        assert.ok(evaluate(gap) <= 1, "adding attachments keeps the conversation at the bottom");
+        evaluate("() => { document.getElementById('panelScroll').scrollTop = 100; return true; }");
+        evaluate("() => { document.getElementById('chatAttachments').replaceChildren(); return true; }");
+        wait(300);
+        populateComposer();
+        assert.equal(evaluate("() => document.getElementById('panelScroll').scrollTop"), 100);
+      }
     } finally {
       run(process.execPath, ["bin/lavish-axi.js", "stop", "--port", String(port)], lavishEnv, 15_000);
       run("chrome-devtools-axi", ["stop"], chromeEnv);

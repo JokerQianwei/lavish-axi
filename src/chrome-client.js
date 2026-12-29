@@ -1070,20 +1070,34 @@ function refreshUnseenReceipts() {
   for (const note of chatLog.querySelectorAll(".receipt-note")) note.textContent = receiptNoteText();
 }
 
-function addChat(entry, shouldScroll = true) {
+// 离结尾两行以内时跟随新消息。向上读历史时，不让新回复或工作状态抢走阅读位置。
+function followingChat(height = panelScroll.clientHeight) {
+  return !height || panelScroll.scrollHeight - height - panelScroll.scrollTop <= 48;
+}
+
+// 输入区增高会缩小聊天视口。用变化前的高度判断用户是否仍在跟随，避免把缩小量当成上翻距离。
+if (window.ResizeObserver) {
+  let previousHeight = panelScroll.clientHeight;
+  new window.ResizeObserver(() => {
+    const height = panelScroll.clientHeight;
+    if (height && height < previousHeight && followingChat(previousHeight)) scrollPanelToBottom();
+    previousHeight = height;
+  }).observe(panelScroll);
+}
+
+function renderChatEntry(entry, existing = null) {
   if (!entry || typeof entry !== "object") return;
   const role = entry.role === "agent" ? "agent" : "user";
   const text = String(entry.text || "");
   const quoted = Array.isArray(entry.quotes) && entry.quotes.length > 0;
   if (!text && !(role === "agent" ? entry.html : attachmentCount(entry) || entry.anchor || quoted)) return;
 
-  const el = document.createElement("div");
+  const el = existing || document.createElement("div");
   el.className = "bubble " + role;
   // 只有对话记录里的消息可以被引用（不含排队气泡、工作中提示与退役草稿），说话方取自这里。
   el.setAttribute("data-chat-role", role);
   el.innerHTML = chatBubbleHtml({ ...entry, role, text });
-  chatLog.appendChild(el);
-  if (shouldScroll) scrollElementIntoView(el);
+  if (!existing) chatLog.appendChild(el);
   return el;
 }
 
@@ -1204,24 +1218,39 @@ function syncChat(chat, revision) {
     if (!chatContainsEntries(nextChat, displayedChat)) return false;
   }
   if (nextRevision !== null) chatRevision = nextRevision;
-  displayedChat = nextChat.slice();
-  for (const el of [...chatLog.querySelectorAll(".bubble.user,.bubble.agent:not(.agent-working)")]) {
-    el.remove();
-  }
-
+  const follow = followingChat();
+  const bubbles = chatLog.querySelectorAll(".bubble.user,.bubble.agent:not(.agent-working)");
+  // 回复后紧接全量同步。保留未变的消息节点，避免丢失选区、复制反馈和表格/代码的横向位置。
+  // 旧记录含空消息时，节点与记录的下标可能不同，此时逐条重新渲染。
+  const aligned = bubbles.length === displayedChat.length;
   let lastChatBubble = null;
-  for (const item of nextChat) lastChatBubble = addChat(item, false) || lastChatBubble;
+  for (const [index, item] of nextChat.entries()) {
+    const existing = bubbles[index];
+    const previous = displayedChat[index];
+    const unchanged =
+      aligned &&
+      existing &&
+      (item?.role === "agent" && previous?.role === "agent"
+        ? item.html === previous.html && item.text === previous.text
+        : JSON.stringify(item) === JSON.stringify(previous));
+    const bubble = unchanged ? existing : renderChatEntry(item, existing);
+    if (bubble) lastChatBubble = bubble;
+    else existing?.remove();
+  }
+  for (let i = nextChat.length; i < bubbles.length; i++) bubbles[i].remove();
+  displayedChat = nextChat.slice();
   if (workingBubble) chatLog.appendChild(workingBubble);
   // Handed-back drafts were written at the end of the conversation, and a rebuild re-appends the
   // whole transcript - so without this they end up above it, where the scroll below would leave
   // them off-screen. They are the one thing here the user cannot recover anywhere else.
   for (const note of retiredDraftNodes) chatLog.appendChild(note);
   const anchor = retiredDraftNodes[retiredDraftNodes.length - 1] || workingBubble || lastChatBubble;
-  if (anchor) scrollElementIntoView(anchor);
+  if (follow && anchor) scrollElementIntoView(anchor);
   return true;
 }
 
 function setAgentPresence(state) {
+  const follow = followingChat();
   agentPresence = state === "listening" || state === "external" || state === "working" ? state : "waiting";
   updateSendState();
   renderSheetSummary();
@@ -1242,7 +1271,7 @@ function setAgentPresence(state) {
     workingBubble.innerHTML = '<span class="spinner"></span><span>Working...</span>';
     chatLog.appendChild(workingBubble);
   }
-  scrollElementIntoView(workingBubble);
+  if (follow) scrollElementIntoView(workingBubble);
 }
 
 function setHandoffSuperseded(visible) {
@@ -5342,7 +5371,7 @@ chatAttachments.addEventListener("click", (event) => {
 chatInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    sendQueued(false);
+    if (!event.repeat) sendQueued(false);
   }
 });
 chatInput.addEventListener("input", () => hideSendHint());
@@ -5502,7 +5531,12 @@ events.set("agent-reply", (data) => {
     text: String(data.text || ""),
     ...(data.at ? { at: String(data.at) } : {}),
   };
-  if (addChat(entry)) displayedChat.push(entry);
+  const follow = followingChat();
+  const bubble = renderChatEntry(entry);
+  if (bubble) {
+    displayedChat.push(entry);
+    if (follow) scrollElementIntoView(bubble);
+  }
   noteAgentReply(entry.text);
 });
 events.set("chat-sync", (data) => {
@@ -5522,7 +5556,8 @@ render();
 setChromeOutdated(false);
 setWarningsDrawerOpen(false);
 renderWarnings();
-initialChat.forEach((item) => addChat(item));
+initialChat.forEach((item) => renderChatEntry(item));
+if (initialChat.length) scrollPanelToBottom();
 retiredDrafts.forEach((text) => renderRetiredDraft(text));
 setAgentPresence("waiting");
 // The session already ended before this page (re)loaded, so there is no future live `ended` event

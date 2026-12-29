@@ -2156,6 +2156,39 @@ test("chrome client scrolls new chat bubbles into view above queued prompts", as
   assert.equal(panelScroll.scrollTop, 640);
 });
 
+test("live replies and receipt syncs preserve a reader's place in older tables", async () => {
+  const user = { role: "user", text: "Review paths", prompt_id: "note-1" };
+  const table = { role: "agent", text: "Paths", html: '<div class="chat-table"><table></table></div>' };
+  const chrome = await createChromeHarness({
+    sessionData: { ...defaultSessionData, initialChat: [user, table] },
+  });
+  const panel = chrome.element("panelScroll");
+  Object.assign(panel, { clientHeight: 400, scrollHeight: 1400, scrollTop: 200 });
+  const log = chrome.element("chatLog");
+  const wrapper = chrome.element("scrolled-table");
+  wrapper.scrollLeft = 120;
+  log.children[1].appendChild(wrapper);
+  const reply = { role: "agent", text: "Updated", html: "<p>Updated</p>" };
+  const events = chrome.webSocket().listeners;
+  events.get("agent-presence")({ data: JSON.stringify({ state: "working" }) });
+  assert.equal(log.lastAppendedChild.scrolledIntoView, null);
+  events.get("agent-presence")({ data: JSON.stringify({ state: "waiting" }) });
+  events.get("agent-reply")({ data: JSON.stringify(reply) });
+  assert.equal(log.lastAppendedChild.scrolledIntoView, null);
+  events.get("chat-sync")({
+    data: JSON.stringify({ chat: [{ ...user, delivered_at: "2026-10-04T10:00:00Z" }, table, reply], chat_revision: 2 }),
+  });
+  assert.equal(log.children.length, 3);
+  assert.equal(log.children[1].children[0], wrapper);
+  assert.equal(log.children[2].scrolledIntoView, null);
+  assert.equal(panel.scrollTop, 200);
+  assert.deepEqual(receiptSteps(log.children[0].innerHTML), [true, false, false]);
+
+  panel.scrollTop = 1000;
+  events.get("agent-reply")({ data: JSON.stringify({ text: "Next" }) });
+  assert.equal(log.lastAppendedChild.scrolledIntoView.block, "nearest");
+});
+
 test("chrome mediates attachment uploads: rate + cumulative-byte ceiling (confused-deputy guard)", async () => {
   let fetches = 0;
   const chrome = await createChromeHarness({
@@ -9051,6 +9084,27 @@ test("clicking a queued note opens it for editing and reveals its element", asyn
     ),
     { type: "lavish:revealElement", selector: "main > h2" },
   );
+});
+
+test("the composer sends once on Enter, leaving newlines and IME confirmation to the browser", async () => {
+  const chrome = await createChromeHarness();
+  const input = chrome.element("chatInput");
+  input.value = "First line\n第二行";
+  for (const modifiers of [{ shiftKey: true }, { isComposing: true }]) {
+    input.dispatch("keydown", {
+      key: "Enter",
+      ...modifiers,
+      preventDefault: () => assert.fail("native input blocked"),
+    });
+  }
+  assert.equal(input.value, "First line\n第二行");
+  assert.equal(chrome.queued().length, 0);
+  input.dispatch("keydown", { key: "Enter", preventDefault() {} });
+  assert.equal(input.value, "");
+  input.value = "Next draft";
+  input.dispatch("keydown", { key: "Enter", repeat: true, preventDefault() {} });
+  assert.equal(input.value, "Next draft");
+  assert.equal(chrome.queued().length, 1);
 });
 
 test("the Enter that confirms an IME conversion in WebKit does not send the chat composer", async () => {
